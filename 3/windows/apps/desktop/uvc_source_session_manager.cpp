@@ -49,6 +49,7 @@ constexpr int kEditPreviewFps = 15;
 constexpr GstClockTime kShutdownStateTimeout = 2 * GST_SECOND;
 constexpr qint64 kFrameTimeoutMs = 5000;
 constexpr qint64 kRetryIntervalMs = 3000;
+constexpr qint64 kRepeatedCameraFailureRetryMs = 60000;
 constexpr qint64 kBandwidthRetryIntervalMs = 30000;
 constexpr qint64 kShutdownWorkerGraceMs = 3000;
 
@@ -100,13 +101,74 @@ QString ksDevicePath(const QString &cameraPath)
 enum class MfReadError { None, InvalidQueue, Bandwidth };
 thread_local MfReadError readerError = MfReadError::None;
 
-void observeReadResult(GstDebugCategory *category, GstDebugLevel level, const gchar *,
-                       const gchar *function, gint, GObject *, GstDebugMessage *message,
+// Opening runs on MF's private thread, before GstBaseSrc can attach an
+// HRESULT to its generic startup error. Match that thread's requested device
+// to a live attempt; never borrow a diagnostic from another camera.
+struct MfOpenResult {
+    QString devicePath;
+    std::atomic<quint32> hresult{0};
+};
+struct MfOpenObservations {
+    std::mutex mutex;
+    std::vector<std::weak_ptr<MfOpenResult>> attempts;
+};
+MfOpenObservations &mfOpenObservations()
+{
+    // The diagnostic callback also serves late/quarantined capture workers.
+    // Weak entries own no camera; keep the registry alive through process exit.
+    static auto *const observations = new MfOpenObservations;
+    return *observations;
+}
+thread_local std::weak_ptr<MfOpenResult> openingReader;
+
+std::shared_ptr<MfOpenResult> observeMfOpen(const QString &path)
+{
+    auto result = std::make_shared<MfOpenResult>();
+    result->devicePath = path;
+    auto &observations = mfOpenObservations();
+    std::lock_guard lock(observations.mutex);
+    std::erase_if(observations.attempts, [](const auto &attempt) { return attempt.expired(); });
+    observations.attempts.push_back(result);
+    return result;
+}
+
+void observeMfResult(GstDebugCategory *category, GstDebugLevel level, const gchar *,
+                       const gchar *function, gint, GObject *object, GstDebugMessage *message,
                        gpointer)
 {
-    if (level == GST_LEVEL_WARNING && g_strcmp0(function, "gst_mf_source_reader_read_sample") == 0 &&
-        g_strcmp0(gst_debug_category_get_name(category), "mfsourceobject") == 0) {
-        const char *text = gst_debug_message_get(message);
+    if (g_strcmp0(gst_debug_category_get_name(category), "mfsourceobject") != 0) return;
+    const char *text = gst_debug_message_get(message);
+    if (g_strcmp0(function, "gst_mf_source_reader_thread_func") == 0) {
+        if (g_str_has_prefix(text, "Requested device index:")) {
+            openingReader.reset();
+            if (!object || !g_object_class_find_property(G_OBJECT_GET_CLASS(object), "device-path")) return;
+            gchar *path = nullptr;
+            g_object_get(object, "device-path", &path, nullptr);
+            const auto requested = vtrpon::canonicalCaptureDevicePath(QString::fromUtf8(path ? path : ""));
+            g_free(path);
+            auto &observations = mfOpenObservations();
+            std::lock_guard lock(observations.mutex);
+            std::shared_ptr<MfOpenResult> match;
+            for (const auto &entry : observations.attempts) {
+                const auto attempt = entry.lock();
+                if (!attempt || attempt->devicePath != requested) continue;
+                // Concurrent opens of the same identifier cannot be attributed.
+                if (match) return;
+                match = attempt;
+            }
+            openingReader = match;
+        } else if (g_str_has_prefix(text, "Starting main loop")) openingReader.reset();
+    } else if (level == GST_LEVEL_WARNING &&
+               g_strcmp0(function, "gst_mf_source_reader_open") == 0 &&
+               g_str_has_prefix(text, "MediaFoundation call failed: 0x")) {
+        if (const auto attempt = openingReader.lock()) {
+            gchar *end = nullptr;
+            const auto code = g_ascii_strtoull(text + std::strlen("MediaFoundation call failed: 0x"), &end, 16);
+            if (end && *end == ',' && code <= 0xffffffffULL)
+                attempt->hresult.store(static_cast<quint32>(code), std::memory_order_release);
+        }
+    }
+    if (level == GST_LEVEL_WARNING && g_strcmp0(function, "gst_mf_source_reader_read_sample") == 0) {
         readerError = MfReadError::None;
         if (g_str_has_prefix(text, "MediaFoundation call failed: 0xc00d36ff,"))
             readerError = MfReadError::InvalidQueue;
@@ -134,14 +196,15 @@ GstBusSyncReply correlateReadError(GstBus *, GstMessage *message, gpointer sourc
     return GST_BUS_PASS;
 }
 
-void observeMfReadErrors(GstBus *bus, GstElement *source)
+void observeMfErrors(GstBus *bus, GstElement *source)
 {
     static std::once_flag installed;
-    std::call_once(installed, [] { gst_debug_add_log_function(observeReadResult, nullptr, nullptr); });
+    std::call_once(installed, [] { gst_debug_add_log_function(observeMfResult, nullptr, nullptr); });
     GstDebugCategory *category = nullptr;
     GST_DEBUG_CATEGORY_GET(category, "mfsourceobject");
-    if (category && gst_debug_category_get_threshold(category) < GST_LEVEL_WARNING)
-        gst_debug_category_set_threshold(category, GST_LEVEL_WARNING);
+    // Requested-device diagnostics bind startup results to the correct reader.
+    if (category && gst_debug_category_get_threshold(category) < GST_LEVEL_DEBUG)
+        gst_debug_category_set_threshold(category, GST_LEVEL_DEBUG);
     gst_bus_set_sync_handler(bus, correlateReadError, source, nullptr);
 }
 #endif
@@ -295,10 +358,13 @@ bool stopPipeline(GstElement *pipeline)
 class UvcSourceSessionManager::Impl final
 {
 public:
+    enum class ResourceRecovery { None, UseKs, WaitForRequest };
+
     struct Session {
         QPointer<UvcSourceSessionManager> owner;
         QString devicePath;
         bool useKs = false;
+        quint32 mfOpenHresult = 0;
         QByteArray fullSizeJpeg;
         QString usbHub;
         bool bandwidthError = false;
@@ -486,7 +552,11 @@ public:
             return false;
         }
         if (waitingToRetry(devicePath)) {
-            if (errorDetail) *errorDetail = QStringLiteral("The UVC input is offline. Waiting to retry.");
+            if (errorDetail) {
+                *errorDetail = resourceRecovery_.value(devicePath) == ResourceRecovery::WaitForRequest
+                    ? QStringLiteral("The UVC input is offline. Load the item in EDIT to retry.")
+                    : QStringLiteral("The UVC input is offline. Waiting to retry.");
+            }
             return false;
         }
         if (!selectDeckLinkInput(devicePath, std::max(priority, devicePath == editDevicePath_ ? 1 : 0))) return false;
@@ -525,6 +595,7 @@ public:
         job->session->owner = owner_;
         job->session->devicePath = devicePath;
         job->session->useKs = pendingKs_.remove(devicePath);
+        if (resourceRecovery_.value(devicePath) == ResourceRecovery::UseKs) job->session->useKs = true;
         job->session->fullSizeJpeg = fullSizeJpeg_.value(devicePath);
         const auto context = std::shared_ptr<GstContext>(
             programContext_ ? gst_context_ref(programContext_) : nullptr,
@@ -636,9 +707,21 @@ public:
         releaseUnusedSessions();
     }
 
+    bool resumeResourceRecovery(const QString &path)
+    {
+        if (resourceRecovery_.value(path) != ResourceRecovery::WaitForRequest) return false;
+        resourceRecovery_.remove(path);
+        retryAfterMs_.remove(path);
+        fullSizeJpeg_.remove(path);
+        bandwidthBlockedHubs_.remove(path);
+        return true;
+    }
+
     void setEditPreviewPath(const QString &devicePath)
     {
-        if (shutDown_ || editDevicePath_ == devicePath) return;
+        if (shutDown_) return;
+        const bool retry = resumeResourceRecovery(devicePath);
+        if (editDevicePath_ == devicePath && !retry) return;
         const QString previous = editDevicePath_;
         editDevicePath_ = devicePath;
         updateEditValve(previous);
@@ -670,6 +753,7 @@ public:
             retryAfterMs_.remove(path);
             requestedDevicePaths_.remove(path);
             pendingKs_.remove(path);
+            resourceRecovery_.remove(path);
             fullSizeJpeg_.remove(path);
             bandwidthBlockedHubs_.remove(path);
         }
@@ -695,6 +779,7 @@ public:
         for (const auto &path : tracked) {
             if (!paths.contains(path)) {
                 pendingKs_.remove(path);
+                resourceRecovery_.remove(path);
                 fullSizeJpeg_.remove(path);
                 bandwidthBlockedHubs_.remove(path);
                 reportSourceFailure(path, QStringLiteral("The UVC device is disconnected or disabled."));
@@ -708,12 +793,23 @@ public:
         const auto session = sessions_.value(path);
         if (!failedDevicePaths_.contains(path) || (session && session->errorGeneration == 0))
             qWarning().noquote() << "UVC_CAPTURE failed" << path << detail;
-        if (const auto job = startups_.value(path)) job->invalidated = true;
+        const auto job = startups_.value(path);
+        if (job) job->invalidated = true;
         if (session && session->errorGeneration == 0) {
             ++session->errorGeneration;
             session->errorDetail = detail;
         }
-        retryAfterMs_.insert(path, monotonicMs() + kRetryIntervalMs);
+        // A failed USB input may remain registered for hours, even offscreen.
+        // Keep the first retry prompt, but space out consecutive failed probes.
+        const bool repeatedCameraFailure = isUsbCamera(path) && failedDevicePaths_.contains(path);
+        retryAfterMs_.insert(path, monotonicMs() +
+            (repeatedCameraFailure ? kRepeatedCameraFailureRetryMs : kRetryIntervalMs));
+        const bool failedKs = (session && session->useKs && !session->bandwidthError) ||
+            (job && job->session->useKs);
+        if (failedKs && resourceRecovery_.value(path) == ResourceRecovery::UseKs && !pendingKs_.contains(path)) {
+            resourceRecovery_[path] = ResourceRecovery::WaitForRequest;
+            qWarning().noquote() << "UVC_CAPTURE recovery stopped after MF and KS both failed" << path;
+        }
         const bool wasHealthy = healthyDevicePaths_.remove(path);
         const bool firstFailure = !failedDevicePaths_.contains(path);
         failedDevicePaths_.insert(path);
@@ -997,7 +1093,7 @@ private:
             g_object_set(session->source, "device-path", encodedPath.constData(), nullptr);
         if (isUsbCamera(session->devicePath)) {
             session->usbHub = usbRootHub(session->devicePath);
-            if (!session->useKs) observeMfReadErrors(session->bus, session->source);
+            if (!session->useKs) observeMfErrors(session->bus, session->source);
         }
         if (programContext) {
             gst_element_set_context(session->pipeline, programContext);
@@ -1030,12 +1126,16 @@ private:
                               [](gpointer data) { delete static_cast<CameraModeRequest *>(data); });
             gst_object_unref(pad);
         }
+        const auto mfOpen = !network && !session->useKs && isUsbCamera(session->devicePath)
+            ? observeMfOpen(session->devicePath) : std::shared_ptr<MfOpenResult>();
         if (gst_element_set_state(session->pipeline, GST_STATE_PLAYING)
             == GST_STATE_CHANGE_FAILURE) {
+            if (mfOpen) session->mfOpenHresult = mfOpen->hresult.load(std::memory_order_acquire);
             if (errorDetail && errorDetail->isEmpty()) {
-                *errorDetail = session->errorDetail.isEmpty()
-                    ? QStringLiteral("Could not start the UVC device.")
-                    : session->errorDetail;
+                *errorDetail = session->mfOpenHresult
+                    ? QStringLiteral("Could not open the UVC device (0x%1).")
+                          .arg(session->mfOpenHresult, 8, 16, QLatin1Char('0'))
+                    : QStringLiteral("Could not start the UVC device.");
             }
             return false;
         }
@@ -1048,7 +1148,8 @@ private:
 
     bool waitingToRetry(const QString &path) const
     {
-        return retryAfterMs_.value(path) > monotonicMs();
+        return resourceRecovery_.value(path) == ResourceRecovery::WaitForRequest ||
+            retryAfterMs_.value(path) > monotonicMs();
     }
 
     void releaseUnusedSessions()
@@ -1210,7 +1311,8 @@ private:
             updateEditValve(path);
             if (!job->succeeded) {
                 const QString busError = pollBus(*job->session);
-                handleInputError(job->session, busError.isEmpty() ? job->session->errorDetail : busError);
+                handleInputError(job->session, job->session->mfOpenHresult || busError.isEmpty()
+                    ? job->session->errorDetail : busError);
             }
         }
         if (shutDown_) {
@@ -1296,6 +1398,18 @@ private:
     void handleInputError(const std::shared_ptr<Session> &session, const QString &detail)
     {
         const QString &path = session->devicePath;
+        // On this host the same exhausted FrameServer returned either
+        // ERROR_NO_SYSTEM_RESOURCES or E_OUTOFMEMORY while activating a camera.
+        const bool exhausted = session->mfOpenHresult == 0x800705aa ||
+                               session->mfOpenHresult == 0x8007000e;
+        if (!session->useKs && isUsbCamera(path) && exhausted) {
+            // If the same camera also fails on KS, wait for a fresh request or
+            // reconnect before attempting the exhausted service again.
+            resourceRecovery_.insert(path, ResourceRecovery::UseKs);
+            pendingKs_.insert(path);
+            qWarning().noquote() << QStringLiteral("UVC_CAPTURE MF open exhausted resources (0x%1); retry same camera via KS")
+                                    .arg(session->mfOpenHresult, 8, 16, QLatin1Char('0')) << path;
+        }
         bool bandwidthRetry = false;
         if (session->bandwidthError && session->fullSizeJpeg.isEmpty()) {
             const auto jpeg = sameSizeJpeg(session->source);
@@ -1484,6 +1598,7 @@ private:
     QSet<QString> healthyDevicePaths_;
     QSet<QString> failedDevicePaths_;
     QSet<QString> pendingKs_;
+    QHash<QString, ResourceRecovery> resourceRecovery_;
     QHash<QString, QByteArray> fullSizeJpeg_;
     QHash<QString, QString> bandwidthBlockedHubs_;
     QHash<QString, qint64> retryAfterMs_;
@@ -1515,7 +1630,9 @@ void UvcSourceSessionManager::setProgramContext(GstContext *context)
 bool UvcSourceSessionManager::ensureSource(const QString &devicePath,
                                            QString *errorDetail)
 {
-    return impl_->ensureSource(vtrpon::canonicalCaptureDevicePath(devicePath), errorDetail);
+    const auto path = vtrpon::canonicalCaptureDevicePath(devicePath);
+    impl_->resumeResourceRecovery(path);
+    return impl_->ensureSource(path, errorDetail);
 }
 
 bool UvcSourceSessionManager::bindProgramDeck(int deckIndex,

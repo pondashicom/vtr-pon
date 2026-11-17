@@ -1,5 +1,5 @@
-/* Test-process replacement for mfvideosrc. Its first read returns the same
- * diagnostics and flow error as GStreamer 1.28.5's MF Source Reader.
+/* Test-process replacement for mfvideosrc. Its open/first read returns the
+ * diagnostics and generic errors used by GStreamer 1.28.5's MF Source Reader.
  * The real selected-camera input and Windows camera services are left in place. */
 #include <gst/base/gstpushsrc.h>
 #include <gst/gst.h>
@@ -10,6 +10,32 @@ typedef struct { GstPushSrc parent; gchar *path; } TestReader;
 typedef struct { GstPushSrcClass parent; } TestReaderClass;
 G_DEFINE_TYPE(TestReader, test_reader, GST_TYPE_PUSH_SRC)
 GST_DEBUG_CATEGORY_STATIC(reader_category);
+
+static gpointer open_reader(gpointer data)
+{
+    TestReader *self = data;
+    const gchar *code = g_getenv("VTRPON_TEST_OPEN_HRESULT");
+    const gchar *denied_device = g_getenv("VTRPON_TEST_DENIED_DEVICE");
+    if (denied_device && self->path && g_strrstr(self->path, denied_device))
+        code = "0x80070005";
+    gst_debug_log(reader_category, GST_LEVEL_DEBUG, __FILE__,
+        "gst_mf_source_reader_thread_func", __LINE__, G_OBJECT(self),
+        "Requested device index: -1, injected selected device");
+    gst_debug_log(reader_category, GST_LEVEL_WARNING, __FILE__,
+        "gst_mf_source_reader_open", __LINE__, NULL,
+        "MediaFoundation call failed: %s, injected open", code);
+    gst_debug_log(reader_category, GST_LEVEL_DEBUG, __FILE__,
+        "gst_mf_source_reader_thread_func", __LINE__, G_OBJECT(self), "Starting main loop");
+    return NULL;
+}
+
+static gboolean open_device(GstBaseSrc *self)
+{
+    if (!g_getenv("VTRPON_TEST_OPEN_HRESULT")) return TRUE;
+    GThread *reader = g_thread_new("test-mf-open", open_reader, self);
+    g_thread_join(reader);
+    return FALSE;
+}
 
 static GstFlowReturn first_read(GstPushSrc *self, GstBuffer **buffer)
 {
@@ -56,6 +82,7 @@ static void test_reader_class_init(TestReaderClass *klass)
     gst_element_class_set_static_metadata(GST_ELEMENT_CLASS(klass), "First-read fault fixture",
         "Source/Video", "Returns a controlled MF read failure", "VTR-PON tests");
     GST_PUSH_SRC_CLASS(klass)->create = first_read;
+    GST_BASE_SRC_CLASS(klass)->start = open_device;
 }
 
 static void test_reader_init(TestReader *self)

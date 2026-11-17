@@ -1592,8 +1592,9 @@ private:
     connect(uvcDeviceMonitor_, &UvcDeviceMonitor::devicesChanged, this,
             [this] {
               if (inputControlPanel_) inputControlPanel_->setUvcDevices(uvcDeviceMonitor_->devices());
-              // Retry stored physical-camera previews after virtual-camera
-              // identity registration completes and discovery is unblocked.
+              // An enumeration error also emits devicesChanged. Only a successful
+              // snapshot can establish that a saved physical camera is absent.
+              if (!uvcDeviceMonitor_->isAvailable()) return;
               captureDiscoveryReady_ = true;
               refreshCaptureDevices(true);
             });

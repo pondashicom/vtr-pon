@@ -329,6 +329,90 @@ bool uvcCaptureRoleRegression() {
   return true;
 }
 
+bool uvcOpenResourceRegression(const char *resourceName) {
+  const auto camera = [](const char *name) {
+    return QStringLiteral("\\\\?\\usb#%1#{e5323777-f976-4f5b-9b55-b94699c46e44}\\global")
+        .arg(QString::fromLatin1(name));
+  };
+  const auto resource = camera(resourceName);
+  const auto denied = camera("denied-fault");
+  const auto unrelated = camera("unrelated-fault");
+  const auto healthy = camera("healthy-control");
+  QHash<QString, QString> errors;
+  int frames = 0;
+  UvcSourceSessionManager manager(false);
+  struct Cleanup {
+    UvcSourceSessionManager &manager;
+    ~Cleanup() {
+      UvcFaultTest::holdStop.store(false);
+      manager.requestShutdown();
+      if (!awaitShutdown([&] { return manager.shutdownComplete(); })) std::abort();
+      UvcFaultTest::injectOpenFailure.store(false);
+    }
+  } cleanup{manager};
+  UvcFaultTest::resourceOpens.store(0);
+  UvcFaultTest::deniedOpens.store(0);
+  UvcFaultTest::unrelatedOpens.store(0);
+  UvcFaultTest::requestedReaders.store(0);
+  UvcFaultTest::injectOpenFailure.store(true);
+  UvcFaultTest::holdStop.store(true);
+  QObject::connect(&manager, &UvcSourceSessionManager::sourceError, &manager,
+                   [&](const QString &path, const QString &detail) { errors[path] = detail; });
+  QObject::connect(&manager, &UvcSourceSessionManager::thumbnailReady, &manager,
+                   [&](const QString &path, const QImage &) { if (path == healthy) ++frames; });
+  const QSet<QString> paths{resource, denied, unrelated, healthy};
+  manager.setAvailableDevicePaths(paths);
+  manager.setRegisteredDevicePaths(paths);
+  manager.setPreviewDevicePaths(paths);
+  manager.setEditPreviewPath(resource);
+  CHECK(awaitShutdown([&] {
+    return manager.sourceIsRetiring(resource) && manager.sourceAvailable(healthy) &&
+        errors.contains(denied) && errors.contains(unrelated);
+  }, 5000), "resource failure retires while independent cameras remain correctly attributed");
+  CHECK(!manager.sourceOffline(resource) && !errors.contains(resource) &&
+        UvcFaultTest::resourceOpens.load() == 1,
+        "recovery waits for old producer shutdown without claiming frames or reopening MF");
+  CHECK(errors[denied].contains(QStringLiteral("0x80070005")),
+        "the concurrent access-denied result keeps its own HRESULT");
+  UvcFaultTest::holdStop.store(false);
+  CHECK(awaitShutdown([&] { return errors.contains(resource); }, 5000) &&
+        errors[resource].contains(QStringLiteral("No matching video capture interface")),
+        "only the resource-failed camera attempts its own KS alias; nonexistent devices stay offline");
+  const int before = frames;
+  CHECK(awaitShutdown([&] {
+    return UvcFaultTest::deniedOpens.load() >= 2 && UvcFaultTest::unrelatedOpens.load() >= 2 && frames >= before + 3;
+  }, 5000), "access denial and an unattributed diagnostic stay on MF while healthy frames continue");
+  CHECK(UvcFaultTest::resourceOpens.load() == 1 && !manager.sourceAvailable(resource),
+        "failed KS recovery does not repeatedly reopen the exhausted FrameServer or claim success");
+  QElapsedTimer quiet;
+  quiet.start();
+  CHECK(awaitShutdown([&] { return quiet.elapsed() >= 3700; }, 5000) &&
+        UvcFaultTest::deniedOpens.load() == 2 && UvcFaultTest::unrelatedOpens.load() == 2,
+        "repeated USB open failures no longer probe every three seconds");
+  UvcSourceSessionManager::ProgramSource deck;
+  QString detail;
+  CHECK(!manager.bindProgramDeck(0, resource, deck, &detail) &&
+        detail.contains(QStringLiteral("EDIT")) && UvcFaultTest::resourceOpens.load() == 1,
+        "the exhausted input stays parked through timer ticks and automatic deck preparation");
+  UvcFaultTest::injectOpenFailure.store(false);
+  manager.setEditPreviewPath(resource);
+  CHECK(awaitShutdown([&] { return manager.sourceAvailable(resource); }, 5000) &&
+        !manager.sourceOffline(resource),
+        "loading the same offline EDIT input retries MF and requires a fresh frame without unplugging");
+  manager.setAvailableDevicePaths({denied, unrelated, healthy});
+  CHECK(manager.sourceOffline(resource), "a confirmed removal marks a previously recovered camera offline");
+  UvcFaultTest::injectOpenFailure.store(true);
+  manager.setAvailableDevicePaths(paths);
+  CHECK(awaitShutdown([&] { return UvcFaultTest::resourceOpens.load() == 2; }, 5000),
+        "a reconnected camera can try MF again");
+  return true;
+}
+
+bool uvcOpenResourceRegression() {
+  return uvcOpenResourceRegression("resource-fault") &&
+         uvcOpenResourceRegression("memory-resource-fault");
+}
+
 bool uvcInitialFailureRegression() {
   PlaylistModel model;
   UvcSourceSessionManager manager(false);
@@ -342,8 +426,10 @@ bool uvcInitialFailureRegression() {
   CHECK(ids.size() == 1, "initial camera item is registered");
   QObject::connect(&manager, &UvcSourceSessionManager::sourceAvailabilityChanged,
                    &model, &PlaylistModel::setUvcDeviceAvailable);
-  manager.setAvailableDevicePaths({path});
   manager.setRegisteredDevicePaths({path});
+  CHECK(!manager.sourceOffline(path) && !model.itemMediaOffline(ids[0]),
+        "saved cameras remain pending before the first successful device list");
+  manager.setAvailableDevicePaths({path});
   CHECK(!manager.sourceAvailable(path) && !manager.sourceOffline(path),
         "a newly added camera is awaiting frames without an offline fault");
   manager.reportSourceFailure(path, QStringLiteral("Injected initial open failure"));
@@ -2434,6 +2520,14 @@ int main(int argc, char **argv) {
     gst_init(nullptr, nullptr);
     return UvcFaultTest::install() && uvcCaptureRoleRegression() ? 0 : 1;
   }
+  if (app.arguments().contains(QStringLiteral("--uvc-open-resource-only"))) {
+    gst_init(nullptr, nullptr);
+    return UvcFaultTest::install() && uvcInitialFailureRegression() && uvcOpenResourceRegression() ? 0 : 1;
+  }
+  if (app.arguments().contains(QStringLiteral("--uvc-bounded-shutdown-only"))) {
+    gst_init(nullptr, nullptr);
+    return UvcFaultTest::install() && uvcBoundedShutdownRegression() ? 0 : 1;
+  }
   if (app.arguments().contains(QStringLiteral("--switcher-only"))) {
     gst_init(nullptr, nullptr);
     if (!require(substituteProgramSink(), "test audio sink registered")) return 1;
@@ -2586,6 +2680,7 @@ int main(int argc, char **argv) {
     return ProgramPlayoutTransitionTest(false).uvcFailureRegression(path, app.arguments().at(2), app.arguments().at(3)) ? 0 : 1;
   if (!require(UvcFaultTest::install(), "fault test camera registered")) return 1;
   if (!uvcInitialFailureRegression()) return 1;
+  if (!uvcOpenResourceRegression()) return 1;
   if (!uvcCaptureRoleRegression()) return 1;
   if (!uvcIdentityAndDemandRegression()) return 1;
   if (!uvcSlowOpeningRegression()) return 1;
