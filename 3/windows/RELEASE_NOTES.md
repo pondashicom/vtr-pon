@@ -1,5 +1,27 @@
 # Windows release notes
 
+## Unreleased — VR-50HD MK II LAN recovery (2026-11-26)
+
+- Wait for initial Telnet negotiation, retry the version query on the same TCP
+  connection within a bounded startup period, and add CRLF on retries for peers
+  that wait for a complete line. Support Suppress Go Ahead in both directions
+  without repeating negotiation acknowledgements.
+- Track the request and initialization state when each response frame starts.
+  Discard earlier and split initialization frames instead of using them as a new
+  query response or an input change that could request ON AIR. Require a valid
+  model, nonempty ASCII version information and an initial input state before
+  enabling control. Input and FTB setters are never retried or replayed.
+- Record redacted startup receive samples, actual TCP write counts, option
+  replies and parser state. The VR-50HD MK II report implementation identifier
+  is `roland-vr50hd-lan-3`; identifiers for other models are unchanged.
+
+Eight related Windows tests passed. The normal application also connected to a
+loopback peer combining SGA, line buffering and split old responses, saved a JSON
+report, and sent operator-requested FTB ON/OFF. Physical VR-50HD MK II operation
+has not been verified, and the original reported VER timeout's direct cause is
+not confirmed. These are source changes; existing installer and ZIP downloads
+have not been replaced.
+
 ## VTR-PON 3.0.0-beta.3 — distribution candidate (2026-11-05)
 
 - Add return monitor output to NDI, DeckLink and the virtual camera. NDI uses a

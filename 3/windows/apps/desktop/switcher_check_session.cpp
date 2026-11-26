@@ -39,7 +39,8 @@ QJsonObject SwitcherCheckSession::report() const {
   const bool fade = rolandSupportsFade(model_, transport);
   return {{"format", "vtr-pon-switcher-check"}, {"version", 1},
     {"applicationVersion", QCoreApplication::applicationVersion()},
-    {"implementation", "roland-trial-1"}, {"build", QStringLiteral(__DATE__ " " __TIME__)},
+    {"implementation", model_ == RolandSwitcherModel::Vr50HdMk2 ? "roland-vr50hd-lan-3" : "roland-trial-1"},
+    {"build", QStringLiteral(__DATE__ " " __TIME__)},
     {"os", QSysInfo::prettyProductName()}, {"architecture", QSysInfo::buildCpuArchitecture()},
     {"model", QLatin1String(p.id)}, {"modelName", QLatin1String(p.name)},
     {"transport", rolandTransportName(transport)},

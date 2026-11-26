@@ -31,12 +31,19 @@ private:
     int programIndex = -1;
   };
   void connectSocket();
+  void beginHandshake();
   void fail(const QString &detail);
   bool enqueue(Command command, QString *errorDetail = nullptr);
   void sendNext();
+  void writePending();
+  bool initialQueryPending() const;
+  void recordInitialReceive();
+  QString diagnosticSample(const QByteArray &bytes, qsizetype limit) const;
+  QString transportSummary() const;
   void receive();
+  void handleTelnetOption(unsigned char verb, unsigned char option);
   void consumeByte(unsigned char byte);
-  void handleFrame(const QByteArray &frame);
+  void handleFrame(const QByteArray &frame, quint64 sequence, bool fromInitialization);
   void completeCommand();
   void poll();
 
@@ -48,16 +55,34 @@ private:
   QTimer *deadline_;
   QTimer *pollTimer_;
   QTimer *reconnectTimer_;
+  QTimer *startupTimer_;
   QQueue<Command> commands_;
   Command pending_;
   QByteArray frame_;
   bool inFrame_ = false;
-  // Minimal Telnet option negotiation. Application bytes are parsed separately.
+  quint64 commandSequence_ = 0;
+  quint64 frameSequence_ = 0;
+  bool frameFromInitialization_ = false;
+  // SGA is the only supported option; state is independent for each direction.
   int telnetState_ = 0;
   unsigned char telnetVerb_ = 0;
+  bool localSga_ = false;
+  bool remoteSga_ = false;
   bool active_ = false;
   bool ready_ = false;
+  bool initialStateBatch_ = false;
   bool connecting_ = false;
+  bool lineEnding_ = false;
+  int queryAttempts_ = 0;
+  QDeadlineTimer initializationDeadline_;
+  qint64 receivedBytes_ = 0;
+  qint64 writtenBytes_ = 0;
+  int negotiationCount_ = 0;
+  int acknowledgementCount_ = 0;
+  int unknownFrameCount_ = 0;
+  QByteArray initialReceive_;
+  qsizetype recordedReceiveBytes_ = 0;
+  int writtenDiagnosticCount_ = 0;
   int lastInput_ = -1;
   int localTarget_ = -1;
   QDeadlineTimer localTargetDeadline_;
