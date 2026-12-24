@@ -113,9 +113,20 @@ def stage(cfg, identity, work):
             dest=notices/'macOS'/name
             # Installer notice readers require .txt/.md UTF-8 files.
             dest=dest.with_name(dest.name+'.txt');dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(src,dest)
-    (notices/'MACOS-SOURCES.md').write_text('# Mac add-on source and libraries\n\nSource: https://github.com/pondashicom/vtr-pon/tree/main/3/mac/addons/'+cfg['key']+'\n\nOriginal add-on commit: '+cfg['commit']+'\n\nShared libraries are dynamically linked; their sources, build recipes and replacement instructions are provided with the main Mac corresponding-source archive. VST3 libraries can be replaced in the helper app, followed by local re-signing.\n\n'+ '\n'.join(c['id']+' '+c['version']+': '+', '.join(s['url'] for s in c.get('sourceDownloads',[])) for c in sections)+'\n')
-    required={'atem':'Blackmagic ATEM Switchers Software for Mac (install separately).','ndi':'Official NDI Runtime for Apple (install separately; not bundled).','vst3':'Your arm64 VST3 plug-ins (install separately).','decklink':'Blackmagic Desktop Video for macOS API 16.0 or later (install separately). Hardware operation is unverified; volunteers are wanted. Use Settings > DeckLink > Operation Report to share results.'}[cfg['key']]
-    (root/'README.md').write_text('# '+cfg['id']+' '+cfg['version']+' for Mac\n\nVTR-PON 3.0.0-beta.1; Apple Silicon arm64; macOS 15 or later.\n\nRequired: '+required+'\n\nIn VTR-PON, open Settings > Add-ons > Install from package, review the terms and restart as prompted. This package does not install vendor runtimes or third-party plug-ins.\n')
+    if cfg['key']=='atem':
+        if cfg['payload'] != [binary.name]:
+            raise RuntimeError('ATEM release metadata must name the Mac dylib')
+        source_url = 'https://github.com/pondashicom/vtr-pon/tree/'+cfg.get('publicCommit','main')+'/3/mac/addons/atem'
+        (notices/'MACOS-SOURCES.md').write_text(
+            '# ATEM add-on for Mac '+cfg['version']+'\n\n'+source_url+'\n\n'
+            'Build revision: '+cfg['commit']+'\n\n'
+            'See MIT.txt and third-party/ATEM-SDK-NOTICE.txt in this directory.\n')
+        (root/'README.md').write_text((source/'README.md').read_text().replace(
+            '# VTR-PON ATEM add-on for Mac', '# VTR-PON ATEM add-on for Mac '+cfg['version'], 1))
+    else:
+        (notices/'MACOS-SOURCES.md').write_text('# Mac add-on source and libraries\n\nSource: https://github.com/pondashicom/vtr-pon/tree/main/3/mac/addons/'+cfg['key']+'\n\nOriginal add-on commit: '+cfg['commit']+'\n\nShared libraries are dynamically linked; their sources, build recipes and replacement instructions are provided with the main Mac corresponding-source archive. VST3 libraries can be replaced in the helper app, followed by local re-signing.\n\n'+ '\n'.join(c['id']+' '+c['version']+': '+', '.join(s['url'] for s in c.get('sourceDownloads',[])) for c in sections)+'\n')
+        required={'ndi':'Official NDI Runtime for Apple (install separately; not bundled).','vst3':'Your arm64 VST3 plug-ins (install separately).','decklink':'Blackmagic Desktop Video for macOS API 16.0 or later (install separately). Hardware operation is unverified; volunteers are wanted. Use Settings > DeckLink > Operation Report to share results.'}[cfg['key']]
+        (root/'README.md').write_text('# '+cfg['id']+' '+cfg['version']+' for Mac\n\nVTR-PON 3.0.0-beta.1; Apple Silicon arm64; macOS 15 or later.\n\nRequired: '+required+'\n\nIn VTR-PON, open Settings > Add-ons > Install from package, review the terms and restart as prompted. This package does not install vendor runtimes or third-party plug-ins.\n')
     manifest={'formatVersion':2,'platform':'macos-arm64','id':cfg['id'],'version':cfg['version'],'contract':cfg['contract'],
         'agreements':[{'path':'licenses/'+name,'sha256':sha((notices/name).read_bytes())} for name in cfg['agreements']]}
     if cfg['runtimeStatus']:manifest['runtimeStatus']=1

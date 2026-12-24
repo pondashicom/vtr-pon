@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
-project(vtr_pon_atem_addon VERSION 0.3.0 LANGUAGES C CXX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/release-config.json")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/release-config.json" _atem_release)
+string(JSON _atem_version GET "${_atem_release}" version)
+project(vtr_pon_atem_addon VERSION "${_atem_version}" LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
