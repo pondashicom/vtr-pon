@@ -1,11 +1,11 @@
 {
   "id": "vtr-pon-atem-addon",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "folder": "switcher-addons",
   "contract": "switcher-addon-abi-v1",
   "runtimeStatus": true,
   "payload": [
-    "vtr-pon-atem-addon.dll"
+    "vtr-pon-atem-addon.dylib"
   ],
   "agreements": [
     "MIT.txt"
