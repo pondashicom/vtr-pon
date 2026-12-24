@@ -23,6 +23,7 @@
 #include <thread>
 #include <cstring>
 #include <vector>
+#include "gst_video_aspect.h"
 
 namespace {
 using Sample = std::shared_ptr<GstSample>;
@@ -50,6 +51,7 @@ struct Output {
     quint64 generation = 0, decklinkGeneration = 0;
     qint64 timecode = 0;
     std::shared_ptr<OutputSurface> owner; // Pins a pool slot through presentation/capture.
+    uint64_t deckRevision = 0;
 };
 struct Presenter {
     NSView *view;
@@ -57,12 +59,14 @@ struct Presenter {
     std::atomic_bool visible{false};
     std::thread worker;
     std::atomic_uint64_t presented{0};
+    std::atomic_uint64_t presentedRevision{0};
 };
 struct LayerParameters {
     float scale[2];
     float gain;
     float hasFrame;
     float yuv[3][4]{};
+    float bounds[4]{};
 };
 struct Parameters {
     float background[4];
@@ -89,13 +93,13 @@ vertex Vertex fullscreenVertex(uint n [[vertex_id]]) {
     float2 p = float2((n << 1) & 2, n & 2);
     return {float4(p * float2(2, -2) + float2(-1, 1), 0, 1), p};
 }
-struct Layer { float2 scale; float gain; float hasFrame; float4 yuv0; float4 yuv1; float4 yuv2; };
+struct Layer { float2 scale; float gain; float hasFrame; float4 yuv0; float4 yuv1; float4 yuv2; float4 bounds; };
 struct Parameters { float4 background; Layer lowerDeck; Layer upperDeck; Layer lowerDsk; Layer upperDsk; float4 fade; };
 float4 sampleLayer(float2 position, texture2d<float> source, texture2d<float> chroma, Layer p) {
     constexpr sampler linearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
     float2 uv = (position - 0.5) / p.scale + 0.5;
     float4 color = float4(0);
-    if (p.hasFrame > 0 && all(uv >= 0) && all(uv <= 1)) {
+    if (p.hasFrame > 0 && all(uv >= p.bounds.xy) && all(uv < p.bounds.zw)) {
         color = source.sample(linearSampler, uv);
         if (p.hasFrame > 1.5) {
             float4 yuv = float4(color.r, chroma.sample(linearSampler, uv).rg, 1);
@@ -347,6 +351,11 @@ public:
             }
             cached.parameters = {};
             cached.parameters.hasFrame = nv12 ? 2 : 1;
+            const auto bounds = vtrpon::videoFramingBounds(gst_sample_get_buffer(sample.get()));
+            cached.parameters.bounds[0] = bounds.left;
+            cached.parameters.bounds[1] = bounds.top;
+            cached.parameters.bounds[2] = bounds.right;
+            cached.parameters.bounds[3] = bounds.bottom;
             if (nv12) {
                 double kr = .2126, kb = .0722;
                 if (!gst_video_color_matrix_get_Kr_Kb(info.colorimetry.matrix, &kr, &kb)) {
@@ -385,9 +394,11 @@ public:
                 @autoreleasepool {
                     std::array<int, 4> indices;
                     std::array<float, 4> gains;
+                    uint64_t revision;
                     float groupFade, deckFade; uint32_t bg;
                     {
                         std::lock_guard lock(stateMutex);
+                        revision = deckRevision;
                         indices = {lowerDeck, selected, lowerDsk < 0 ? -1 : lowerDsk + 2, upperDsk < 0 ? -1 : upperDsk + 2};
                         gains = {lowerDeckOpacity, opacity, lowerDskOpacity, upperDskOpacity};
                         groupFade = 1 - ftb; deckFade = itemFade; bg = background;
@@ -462,7 +473,9 @@ public:
                     [command waitUntilCompleted];
                     if (command.status == MTLCommandBufferStatusError) { fail(command.error.localizedDescription.UTF8String); break; }
                     vtrpon::recordMetalActivity(command.GPUStartTime, command.GPUEndTime);
-                    { std::lock_guard lock(outputMutex); output = {target, ++rendered, generation, decklinkGeneration, timecode, surface}; }
+                    if (indices[1] < 0 || !textures[indices[1]].valid) revision = 0;
+                    if (revision) renderedRevision.store(revision, std::memory_order_release);
+                    { std::lock_guard lock(outputMutex); output = {target, ++rendered, generation, decklinkGeneration, timecode, surface, revision}; }
                 }
                 std::this_thread::sleep_until(deadline);
             }
@@ -615,7 +628,11 @@ public:
                     auto encoder = [command renderCommandEncoderWithDescriptor:pass];
                     const double w = drawable.texture.width, h = drawable.texture.height;
                     const double scale = std::min(w / geometry.width, h / geometry.height);
-                    const double vw = geometry.width * scale, vh = geometry.height * scale;
+                    // The output widget already implements Fit/Stretch. Fill it exactly;
+                    // keep the in-app monitor fitted independently.
+                    const bool outputPresenter = &p == &presenters[0];
+                    const double vw = outputPresenter ? w : geometry.width * scale;
+                    const double vh = outputPresenter ? h : geometry.height * scale;
                     [encoder setViewport:MTLViewport{(w-vw)/2, (h-vh)/2, vw, vh, 0, 1}];
                     [encoder setRenderPipelineState:presentPipeline];
                     [encoder setFragmentTexture:frame.texture atIndex:0];
@@ -627,6 +644,7 @@ public:
                     if (command.status == MTLCommandBufferStatusError) { fail(command.error.localizedDescription.UTF8String); break; }
                     vtrpon::recordMetalActivity(command.GPUStartTime, command.GPUEndTime);
                     last = frame.sequence;
+                    if (frame.deckRevision) p.presentedRevision.store(frame.deckRevision, std::memory_order_release);
                     ++p.presented;
                 }
             }
@@ -644,6 +662,8 @@ public:
     Output output;
     std::vector<std::shared_ptr<OutputSurface>> outputPool;
     std::atomic_uint64_t uploadedBytes{0}, inputAllocations{0}, nv12Uploads{0}, bgraUploads{0}, outputDrops{0};
+    uint64_t deckRevision = 0;
+    std::atomic_uint64_t renderedRevision{0};
     int selected = -1, lowerDeck = -1;
     float lowerDeckOpacity = 0;
     int upperDsk = -1, lowerDsk = -1;
@@ -674,6 +694,7 @@ bool ProgramGpuCompositor::setDeckLayers(int upper, float alpha, int lower, floa
     if (upper < -1 || upper > 1 || lower < -1 || lower > 1 || !isAvailable()) return false;
     std::lock_guard lock(impl_->stateMutex);
     impl_->selected = upper; impl_->lowerDeck = lower;
+    ++impl_->deckRevision;
     impl_->opacity = std::clamp(alpha, 0.0F, 1.0F);
     impl_->lowerDeckOpacity = std::clamp(lowerAlpha, 0.0F, 1.0F);
     return true;
@@ -685,6 +706,12 @@ bool ProgramGpuCompositor::prepareShutdown() { return impl_->prepareShutdown(); 
 bool ProgramGpuCompositor::stop() { return impl_->stop(); }
 bool ProgramGpuCompositor::isAvailable() const { return impl_->running && !impl_->failed; }
 bool ProgramGpuCompositor::takeRuntimeError(std::string &detail) { std::lock_guard lock(impl_->errorMutex); detail.swap(impl_->errorText); return !detail.empty(); }
+uint64_t ProgramGpuCompositor::deckRevision() const {
+    std::lock_guard lock(impl_->stateMutex);
+    return impl_->deckRevision;
+}
+uint64_t ProgramGpuCompositor::renderedDeckRevision() const { return impl_->renderedRevision.load(std::memory_order_acquire); }
+uint64_t ProgramGpuCompositor::presentedDeckRevision() const { return impl_->presenters[0].presentedRevision.load(std::memory_order_acquire); }
 uint64_t ProgramGpuCompositor::presentedFrameCount() const { return impl_->presenters[0].presented; }
 uint64_t ProgramGpuCompositor::renderedFrameCount() const { return impl_->rendered; }
 VideoFrameCapture ProgramGpuCompositor::captureStillFrame() const {

@@ -2,6 +2,8 @@
 #include "controller_volume_input.h"
 #include "audio_meter_widget.h"
 #include "edit_panel.h"
+#include "input_control_panel.h"
+#include "skins/controller_skin.h"
 #include "program_panel.h"
 #include "controller_scaling.h"
 #include "controller_window_scaling.h"
@@ -271,6 +273,20 @@ int verifyControllerDensity(QApplication &application,
       CHECK(std::abs(pfl->width() - baselinePflWidth * scale) <= 3);
       CHECK(pfl->fontMetrics().horizontalAdvance(pfl->text()) < pfl->width());
       const QPixmap rendered = window.grab();
+      auto *display = edit->findChild<QWidget *>(QStringLiteral("editDisplayModule"));
+      auto *end = edit->findChild<QWidget *>(QStringLiteral("editEndModeModule"));
+      auto *strip = edit->findChild<QWidget *>(QStringLiteral("editNominalVolumeStrip"));
+      auto *aspect = edit->findChild<QComboBox *>(QStringLiteral("editAspectModeComboBox"));
+      CHECK(display && end && strip && aspect);
+      CHECK(!display->findChild<QLabel *>(QStringLiteral("editControlModuleTitle")));
+      CHECK(end->findChild<QLabel *>(QStringLiteral("editControlModuleTitle")));
+      CHECK(display->height() == aspect->height() + 2 * vtrpon::scalePx(8));
+      const int top = display->mapTo(edit, QPoint()).y();
+      CHECK(top > end->mapTo(edit, QPoint(0, end->height())).y());
+      CHECK(top > strip->mapTo(edit, QPoint(0, strip->height())).y());
+      CHECK(display->width() == vtrpon::scalePx(534));
+      CHECK(display->minimumSizeHint().width() <= display->width());
+      CHECK(aspect->height() == vtrpon::scalePx(24));
       CHECK(!rendered.isNull());
       const QString captureDir = qEnvironmentVariable("VTRPON_DENSITY_CAPTURE_DIR");
       if (!captureDir.isEmpty()) {
@@ -436,6 +452,68 @@ int verifySkin(QApplication &application, const QStringList &stylePaths,
   secondTarget.itemNumber = 3;
   secondTarget.displayName = QStringLiteral("Interview.mov");
   const QList<PlaylistItemState> gotoTargets{firstTarget, secondTarget};
+  {
+    auto *aspect = panel.findChild<QComboBox *>(QStringLiteral("editAspectModeComboBox"));
+    CHECK(aspect && aspect->count() == 3);
+    auto framed = settings;
+    framed.framing.aspectMode = VideoAspectMode::Fill;
+    int changes = 0;
+    const auto connection = QObject::connect(&panel, &EditPanel::videoFramingRequested,
+        &panel, [&](VideoFraming value) {
+          ++changes;
+          framed.framing = value;
+          panel.setEditorState(framed, true, true, gotoTargets, {}, false, true);
+        });
+    panel.setEditorState(framed, true, true, gotoTargets, {}, false, true);
+    CHECK(aspect->isEnabled() && aspect->currentData().toInt() == int(VideoAspectMode::Fill));
+    aspect->setCurrentIndex(aspect->findData(int(VideoAspectMode::Stretch)));
+    CHECK(changes == 1 && framed.framing.aspectMode == VideoAspectMode::Stretch);
+    auto *display = panel.findChild<QWidget *>(QStringLiteral("editDisplayModule"));
+    auto *zoom = panel.findChild<QDoubleSpinBox *>(QStringLiteral("editZoomSpinBox"));
+    auto *minus = panel.findChild<QToolButton *>(QStringLiteral("editZoomDecreaseButton"));
+    auto *plus = panel.findChild<QToolButton *>(QStringLiteral("editZoomIncreaseButton"));
+    auto *adjust = panel.findChild<QPushButton *>(QStringLiteral("editDisplayAdjustButton"));
+    auto *dialog = panel.findChild<QDialog *>(QStringLiteral("editDisplayDialog"));
+    CHECK(display && display->isAncestorOf(aspect) && zoom && minus && plus && adjust && dialog);
+    CHECK(zoom->value() == 100 && zoom->isEnabled());
+    plus->click();
+    CHECK(zoom->value() == 101 && changes == 2);
+    minus->click();
+    CHECK(zoom->value() == 100 && changes == 3);
+    adjust->click();
+    application.processEvents();
+    CHECK(dialog->isVisible() && !dialog->isModal());
+    auto *x = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("editPositionXSpinBox"));
+    auto *y = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("editPositionYSpinBox"));
+    auto *size = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("editSizeSpinBox"));
+    auto *top = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("editCropTopSpinBox"));
+    auto *bottom = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("editCropBottomSpinBox"));
+    auto *crop = dialog->findChild<QCheckBox *>(QStringLiteral("editCropEnabled"));
+    auto *reset = dialog->findChild<QPushButton *>(QStringLiteral("editDisplayReset"));
+    CHECK(x && y && size && top && bottom && crop && reset);
+    x->setValue(-7.79);
+    y->setValue(-0.01);
+    size->setValue(0.45);
+    top->stepUp();
+    CHECK(framed.framing.xBasisPoints == -779 && framed.framing.yBasisPoints == -1);
+    CHECK(zoom->value() == 45 && framed.framing.cropPermille[0] == 1);
+    CHECK(bottom->maximum() == 99.9);
+    crop->click();
+    CHECK(!top->isEnabled() && !framed.framing.cropEnabled);
+    crop->click();
+    CHECK(top->value() == 0.1 && top->isEnabled());
+    reset->click();
+    CHECK(!framed.framing.transformed() && framed.framing.aspectMode == VideoAspectMode::Stretch);
+    const int count = changes;
+    panel.setEditorState(framed, true, false, gotoTargets, {}, false, true);
+    CHECK(!aspect->isEnabled());
+    panel.setEditorState(settings, true, true, gotoTargets, {}, true, false);
+    CHECK(!aspect->isEnabled());
+    panel.setEditorState(settings, true, true, gotoTargets, {}, false, false);
+    CHECK(!aspect->isEnabled() && changes == count);
+    CHECK(!zoom->isEnabled() && !adjust->isEnabled() && !dialog->isVisible());
+    QObject::disconnect(connection);
+  }
   panel.setEditorState(settings, true, true, gotoTargets);
   panel.show();
   application.processEvents();
@@ -2517,6 +2595,56 @@ int main(int argc, char *argv[]) {
       QCoreApplication::applicationDirPath()
       + QStringLiteral("/vtrpon_ja.qm")));
   CHECK(application.installTranslator(&japaneseTranslator));
+  for (const auto &skin : vtrpon::availableControllerSkins()) {
+    CHECK(vtrpon::applyControllerSkin(application, skin.key));
+    UserInfoCenter info;
+    QWidget column;
+    column.setObjectName(QStringLiteral("controllerWindow"));
+    auto *layout = new QVBoxLayout(&column);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(vtrpon::scalePx(8));
+    EditPanel panel(&info, &column);
+    InputControlPanel inputs(&column);
+    layout->addWidget(&panel);
+    layout->addWidget(&inputs);
+    PlaylistItemSettings settings;
+    settings.framing = {VideoAspectMode::Stretch, 45, -779, -1};
+    panel.setEditorState(settings, true, true, {}, {}, false, true);
+    auto *display = panel.findChild<QWidget *>(QStringLiteral("editDisplayModule"));
+    auto *dialog = panel.findChild<QDialog *>(QStringLiteral("editDisplayDialog"));
+    auto *aspect = panel.findChild<QLabel *>(QStringLiteral("editAspectModeLabel"));
+    CHECK(display && dialog && aspect && aspect->text() == QStringLiteral("アスペクト"));
+    CHECK(display->accessibleName() == QStringLiteral("表示"));
+    column.ensurePolished();
+    column.adjustSize();
+    const auto rendered = column.grab();
+    CHECK(display->minimumSizeHint().width() <= display->width());
+    CHECK(display->mapTo(&column, QPoint(0, display->height())).y() <= inputs.y());
+    CHECK(column.height() <= vtrpon::scalePx(940));
+    const auto dir = qEnvironmentVariable("VTRPON_DENSITY_CAPTURE_DIR");
+    if (!dir.isEmpty()) {
+      const auto prefix = QDir(dir).filePath(skin.key);
+      CHECK(rendered.save(prefix + QStringLiteral("-edit-ja.png")));
+      CHECK(display->grab().save(prefix + QStringLiteral("-row-ja.png")));
+      dialog->adjustSize();
+      CHECK(dialog->grab().save(prefix + QStringLiteral("-display-ja.png")));
+    }
+
+    // Compare the complete field, including its drop-down arrow, with the
+    // existing end-mode selector at the same size and with the same text.
+    auto *combo = display->findChild<QComboBox *>(QStringLiteral("editAspectModeComboBox"));
+    auto *repeat = panel.findChild<QComboBox *>(QStringLiteral("editRepeatEndModeComboBox"));
+    CHECK(combo && repeat && combo->height() == repeat->height());
+    QComboBox reference(display);
+    reference.setObjectName(repeat->objectName());
+    reference.setFixedSize(combo->size());
+    reference.addItem(combo->currentText());
+    for (bool enabled : {true, false}) {
+      panel.setEditorState(settings, true, enabled, {}, {}, false, true);
+      CHECK(combo->isEnabled() == enabled && reference.isEnabled() == enabled);
+      CHECK(combo->grab().toImage() == reference.grab().toImage());
+    }
+  }
   ProgramPanel japanesePanel;
   auto *japaneseEqButton = japanesePanel.findChild<QPushButton *>(QStringLiteral("programMasterEqButton"));
   CHECK(japaneseEqButton && japaneseEqButton->toolTip().contains(QStringLiteral("フラット")));

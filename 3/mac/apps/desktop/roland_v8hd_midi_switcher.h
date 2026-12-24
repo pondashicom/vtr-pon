@@ -46,6 +46,11 @@ private:
   RolandModelSettings settings_;
   QTimer responseTimeout_;
   bool queryPending_ = false;
+  InputPacer pacer_;
+  QElapsedTimer lastHint_;
+  bool hintPending_ = false;
+  int requests_ = 0;
+  void inputHint(unsigned status, unsigned data1, unsigned data2);
   bool modelReady_ = false;
   bool baselineKnown_ = false;
   void observeInput(int sourceNumber);

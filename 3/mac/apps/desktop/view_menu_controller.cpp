@@ -535,6 +535,45 @@ QWidget *ViewMenuController::createSettingsWidget(QWidget *parent) {
     *saveFailed = !save4kProgramOutput(settings, resolution->currentData().toBool());
     refreshResolution();
   });
+  // Fullscreen aspect ratio on non-16:9 displays; applied without restart.
+  auto *scalingLabel = new QLabel(programGroup);
+  setSettingsRole(scalingLabel, "fieldLabel");
+  auto *scaling = new QComboBox(programGroup);
+  scaling->setObjectName(QStringLiteral("videoOutputFullscreenScalingComboBox"));
+  scaling->addItem(QString(), static_cast<int>(ProgramFullscreenScaling::Stretch));
+  scaling->addItem(QString(), static_cast<int>(ProgramFullscreenScaling::Fit));
+  scalingLabel->setBuddy(scaling);
+  auto *scalingNote = new QLabel(programGroup);
+  setSettingsRole(scalingNote, "description");
+  scalingNote->setObjectName(QStringLiteral("videoOutputFullscreenScalingNote"));
+  scalingNote->setWordWrap(true);
+  auto *scalingStatus = new QLabel(programGroup);
+  setSettingsRole(scalingStatus, "error");
+  scalingStatus->setObjectName(QStringLiteral("videoOutputFullscreenScalingStatus"));
+  scalingStatus->setWordWrap(true);
+  scalingStatus->hide();
+  programLayout->addWidget(scalingLabel);
+  programLayout->addWidget(scaling);
+  programLayout->addWidget(scalingNote);
+  programLayout->addWidget(scalingStatus);
+#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
+  scaling->setEnabled(false);
+#endif
+  const auto refreshScaling = [scaling] {
+    const QSignalBlocker blocker(scaling);
+    scaling->setCurrentIndex(
+        currentProgramFullscreenScaling() == ProgramFullscreenScaling::Fit ? 1 : 0);
+  };
+  connect(scaling, &QComboBox::currentIndexChanged, widget,
+          [scaling, scalingStatus, refreshScaling] {
+    auto settings = makeControllerSettings();
+    const bool saved = saveProgramFullscreenScaling(settings,
+        static_cast<ProgramFullscreenScaling>(scaling->currentData().toInt()));
+    scalingStatus->setText(saved ? QString()
+        : uiText("settings.video_output.scaling_save_failed"));
+    scalingStatus->setVisible(!saved);
+    refreshScaling();
+  });
   layout->addWidget(programGroup);
   auto *controllerGroup = new QGroupBox(widget);
   auto *controllerLayout = new QVBoxLayout(controllerGroup);
@@ -544,7 +583,8 @@ QWidget *ViewMenuController::createSettingsWidget(QWidget *parent) {
   layout->addWidget(controllerGroup);
   const auto translate = [this, programGroup, controllerGroup, topmost,
                           minimize, displayLabel, displays, fullscreen,
-                          resolutionLabel, resolution, resolutionNote, refreshResolution] {
+                          resolutionLabel, resolution, resolutionNote, refreshResolution,
+                          scalingLabel, scaling, scalingNote, refreshScaling] {
     programGroup->setTitle(programWindowMenu_->title());
     controllerGroup->setTitle(controllerWindowMenu_->title());
     topmost->setText(programAlwaysOnTopAction_->text());
@@ -562,6 +602,12 @@ QWidget *ViewMenuController::createSettingsWidget(QWidget *parent) {
 #endif
       ));
     refreshResolution();
+    scalingLabel->setText(uiText("settings.video_output.scaling"));
+    scaling->setItemText(0, uiText("settings.video_output.scaling_stretch"));
+    scaling->setItemText(1, uiText("settings.video_output.scaling_fit"));
+    scaling->setAccessibleName(scalingLabel->text());
+    scalingNote->setText(uiText("settings.video_output.scaling_note"));
+    refreshScaling();
   };
   for (auto *action : {programWindowMenu_->menuAction(), controllerWindowMenu_->menuAction(),
                       programAlwaysOnTopAction_.data(), programMinimizeAction_.data(),
@@ -570,8 +616,10 @@ QWidget *ViewMenuController::createSettingsWidget(QWidget *parent) {
   translate();
   // Read actual window state, including changes made outside this page.
   const auto screens = std::make_shared<QList<QPointer<QScreen>>>();
-  const auto refresh = [this, topmost, fullscreen, displays, screens, refreshResolution] {
+  const auto refresh = [this, topmost, fullscreen, displays, screens, refreshResolution,
+                        refreshScaling] {
     refreshResolution();
+    refreshScaling();
     const QSignalBlocker topmostBlocker(topmost);
     const QSignalBlocker fullscreenBlocker(fullscreen);
     topmost->setChecked(isWindowAlwaysOnTop(programWindow_));

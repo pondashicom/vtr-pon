@@ -122,6 +122,30 @@ constexpr auto kUiTextIds = std::to_array<const char *>({
     QT_TRID_NOOP("settings.category.roland"),
     //% "Connect VTR-PON to a Blackmagic ATEM switcher. Only one switcher integration can be enabled at a time."
     QT_TRID_NOOP("settings.switcher.atem.description"),
+    //% "Input timing"
+    QT_TRID_NOOP("settings.sync.title"),
+    //% "Input detection"
+    QT_TRID_NOOP("settings.sync.mode"),
+    //% "Standard polling (250 ms)"
+    QT_TRID_NOOP("settings.sync.legacy"),
+    //% "Automatic (notifications or adaptive polling)"
+    QT_TRID_NOOP("settings.sync.adaptive"),
+    //% "Enable automatic transmission on the switcher (LAN)"
+    QT_TRID_NOOP("settings.sync.subscribe"),
+    //% "Automatic transmission changes the switcher settings. Disabling it here does not restore those settings."
+    QT_TRID_NOOP("settings.sync.warning"),
+    //% "When leaving this input, go OFF AIR and show the next first frame silently"
+    QT_TRID_NOOP("settings.sync.standby"),
+    //% "Wait for video output before requesting an input change"
+    QT_TRID_NOOP("settings.sync.wait"),
+    //% "Enable the corresponding link direction on the previous screen. If display output is unconfirmed for 1.5 s, the switch request is cancelled."
+    QT_TRID_NOOP("settings.sync.hint"),
+    //% "Output frame rate (fps)"
+    QT_TRID_NOOP("settings.sync.rate"),
+    //% "Input detected → ON AIR (frames)"
+    QT_TRID_NOOP("settings.sync.start"),
+    //% "Delay before switch request (frames)"
+    QT_TRID_NOOP("settings.sync.switch"),
     //% "Connect VTR-PON to a Roland switcher. Select your model and configure its connection. Only one switcher integration can be enabled at a time."
     QT_TRID_NOOP("settings.switcher.roland.description"),
     //% "Create report email"
@@ -686,6 +710,11 @@ constexpr auto kUiTextIds = std::to_array<const char *>({
     QT_TRID_NOOP("virtual_camera.mac.description"),
     QT_TRID_NOOP("virtual_camera.mac.off"),
     QT_TRID_NOOP("virtual_camera.mac.helper_wait"),
+    QT_TRID_NOOP("virtual_camera.mac.retrying"),
+    QT_TRID_NOOP("virtual_camera.mac.waiting"),
+    QT_TRID_NOOP("virtual_camera.mac.retry_on_enable"),
+    QT_TRID_NOOP("virtual_camera.mac.reconnecting"),
+    QT_TRID_NOOP("virtual_camera.mac.start_failed"),
     QT_TRID_NOOP("virtual_camera.mac.extension_wait"),
     QT_TRID_NOOP("virtual_camera.mac.receiver_wait"),
     QT_TRID_NOOP("virtual_camera.mac.sending"),
@@ -1102,6 +1131,16 @@ constexpr auto kUiTextIds = std::to_array<const char *>({
     QT_TRID_NOOP("settings.video_output.resolution_pending"),
     //% "Could not save the output resolution."
     QT_TRID_NOOP("settings.video_output.resolution_save_failed"),
+    //% "Fullscreen aspect ratio"
+    QT_TRID_NOOP("settings.video_output.scaling"),
+    //% "Stretch to the display"
+    QT_TRID_NOOP("settings.video_output.scaling_stretch"),
+    //% "Keep 16:9 (black bars)"
+    QT_TRID_NOOP("settings.video_output.scaling_fit"),
+    //% "Applies immediately to the fullscreen ON AIR output when the display is not 16:9. Keep 16:9 adds black bars at the top and bottom or left and right. ON AIR monitor, virtual camera, NDI, DeckLink and return monitor outputs are not affected."
+    QT_TRID_NOOP("settings.video_output.scaling_note"),
+    //% "Could not save the fullscreen aspect ratio."
+    QT_TRID_NOOP("settings.video_output.scaling_save_failed"),
 
     //% "Save / Reset"
     QT_TRID_NOOP("settings.category.save_reset"),
@@ -1650,8 +1689,36 @@ constexpr auto kUiTextIds = std::to_array<const char *>({
     QT_TRID_NOOP("settings.switcher.roland_v8hd.ftb_follows.description"),
     //% "Enable Blackmagic ATEM control"
     QT_TRID_NOOP("settings.switcher.atem.enable"),
-    //% "Uses the separately installed ATEM add-on and connects to an ATEM switcher over USB."
+    //% "Connect to the ATEM over USB or by IP using the ATEM add-on."
     QT_TRID_NOOP("settings.switcher.atem.enable.description"),
+    //% "Connection method"
+    QT_TRID_NOOP("settings.switcher.atem.mode"),
+    //% "ATEM IPv4 address"
+    QT_TRID_NOOP("settings.switcher.atem.ip"),
+    //% "Enable and connect"
+    QT_TRID_NOOP("settings.switcher.atem.enable_connect"),
+    //% "Apply and connect"
+    QT_TRID_NOOP("settings.switcher.atem.apply"),
+    //% "Reconnect"
+    QT_TRID_NOOP("settings.switcher.atem.reconnect"),
+    //% "Connection changes have not been applied."
+    QT_TRID_NOOP("settings.switcher.atem.pending"),
+    //% "Connecting…"
+    QT_TRID_NOOP("settings.switcher.atem.connecting"),
+    //% "ATEM IP %1"
+    QT_TRID_NOOP("settings.switcher.atem.target"),
+    //% "Enter a valid ATEM IPv4 address."
+    QT_TRID_NOOP("settings.switcher.atem.invalid_ip"),
+    //% "Update the ATEM add-on to use IP connections. USB is still available."
+    QT_TRID_NOOP("settings.switcher.atem.update_addon"),
+    //% "The ATEM reported a different IP address (%1). Disconnected without enabling control."
+    QT_TRID_NOOP("settings.switcher.atem.wrong_ip"),
+    //% "Could not verify the ATEM IP address. Disconnected. Check the network and ATEM Setup."
+    QT_TRID_NOOP("settings.switcher.atem.unverified_ip"),
+    //% "Could not connect to the specified ATEM."
+    QT_TRID_NOOP("settings.switcher.atem.ip_failed"),
+    //% "Connecting saves the connection method and address. Other settings are saved automatically."
+    QT_TRID_NOOP("settings.switcher.atem.save_hint"),
     //% "ATEM input number"
     QT_TRID_NOOP("settings.switcher.atem.source"),
     //% "Blackmagic ATEM Program input number"
@@ -1845,6 +1912,52 @@ constexpr auto kUiTextIds = std::to_array<const char *>({
     QT_TRID_NOOP("edit.start_pause.tooltip"),
     //% "Play from the In point when the item goes ON AIR"
     QT_TRID_NOOP("edit.start_play.tooltip"),
+    //% "Display"
+    QT_TRID_NOOP("edit.display.title"),
+    //% "Zoom"
+    QT_TRID_NOOP("edit.display.zoom"),
+    //% "Decrease %1"
+    QT_TRID_NOOP("edit.display.decrease"),
+    //% "Increase %1"
+    QT_TRID_NOOP("edit.display.increase"),
+    //% "Position and Crop…"
+    QT_TRID_NOOP("edit.display.adjust"),
+    //% "Position, Size and Crop"
+    QT_TRID_NOOP("edit.display.dialog"),
+    //% "Position"
+    QT_TRID_NOOP("edit.display.position"),
+    //% "X position (% of output width, positive to the right)"
+    QT_TRID_NOOP("edit.display.x"),
+    //% "Y position (% of output height, positive down)"
+    QT_TRID_NOOP("edit.display.y"),
+    //% "Size"
+    QT_TRID_NOOP("edit.display.size"),
+    //% "Crop"
+    QT_TRID_NOOP("edit.display.crop"),
+    //% "Top"
+    QT_TRID_NOOP("edit.display.top"),
+    //% "Bottom"
+    QT_TRID_NOOP("edit.display.bottom"),
+    //% "Left"
+    QT_TRID_NOOP("edit.display.left"),
+    //% "Right"
+    QT_TRID_NOOP("edit.display.right"),
+    //% "Hide %1 as a percentage of the original picture. Turn Crop off to keep the values without masking the picture."
+    QT_TRID_NOOP("edit.display.crop_hint"),
+    //% "Reset"
+    QT_TRID_NOOP("edit.display.reset"),
+    //% "Could not apply the display settings in EDIT."
+    QT_TRID_NOOP("edit.display.failed"),
+    //% "Aspect"
+    QT_TRID_NOOP("edit.aspect_mode"),
+    //% "Fit"
+    QT_TRID_NOOP("edit.aspect_mode.fit"),
+    //% "Stretch"
+    QT_TRID_NOOP("edit.aspect_mode.stretch"),
+    //% "Fill"
+    QT_TRID_NOOP("edit.aspect_mode.fill"),
+    //% "How the picture fills the 16:9 ON AIR output. Fit keeps the aspect ratio with bars, Stretch fills the output and distorts the picture, Fill keeps the aspect ratio and crops the edges. Applies to video and still image files from the next standby."
+    QT_TRID_NOOP("edit.aspect_mode.tooltip"),
     //% "Switch OFF AIR at the Out point or end of media"
     QT_TRID_NOOP("edit.end_stop.tooltip"),
     //% "Pause at the Out point or end of media"

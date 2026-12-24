@@ -1,4 +1,5 @@
 #include "edit_player.h"
+#include "video_aspect_test_utils.h"
 #include "async_shutdown_test_utils.h"
 #include "edit_pfl_output.h"
 #include "edit_pfl_protocol.h"
@@ -131,6 +132,28 @@ int main(int argc, char **argv) {
     const auto reconnected = vtrpon::missingAudioOutputs(devices, {}, QStringLiteral("PROGRAM-ID"),
                                                         QStringLiteral("PFL-ID"));
     if (!require(!reconnected.program && !reconnected.pfl, "reconnected endpoints clear their missing state")) return 1;
+    {
+        using namespace std::chrono_literals;
+        vtrpon::ProgramOutputRetry retry;
+        const auto now = vtrpon::ProgramOutputRetry::Clock::time_point{};
+        const auto id = QStringLiteral("PROGRAM-ID");
+        if (!require(!retry.due(id, false, true, now)
+                     && !retry.due(id, false, true, now + 4s)
+                     && retry.due(id, false, true, now + 5s)
+                     && !retry.due(id, false, false, now + 6s)
+                     && !retry.due(id, false, true, now + 14s)
+                     && retry.due(id, false, true, now + 15s)
+                     && retry.due(id, false, true, now + 35s)
+                     && !retry.due(id, false, true, now + 5min),
+                     "present failed endpoint retries at most three times with backoff")) return 1;
+        if (!require(!retry.due(id, true, true, now + 6min)
+                     && !retry.due(id, false, true, now + 7min)
+                     && retry.due(id, false, true, now + 8min)
+                     && !retry.due({}, false, true, now + 9min)
+                     && !retry.due(id, false, true, now + 10min)
+                     && !retry.due(QStringLiteral("OTHER"), false, true, now + 11min),
+                     "working rollback, missing endpoint and new selection reset automatic retry")) return 1;
+    }
     const auto args = app.arguments();
     const auto defaultPfl = QString::fromLatin1(vtrpon::kSystemDefaultPflDeviceId);
     if (!require(!vtrpon::missingAudioOutputs(devices, QStringLiteral("PFL-ID"),
@@ -149,7 +172,11 @@ int main(int argc, char **argv) {
     QWidget surface; surface.resize(320, 180);
     EditPlayer edit(&surface);
     bool ok = require(edit.isAvailable() && edit.load(path), "EDIT backend loads tone");
-    pump(edit, 250);
+    // The first decoder load is asynchronous and can exceed 250 ms on a cold start.
+    QElapsedTimer loading;
+    loading.start();
+    while (edit.isBusy() && loading.elapsed() < 10000) pump(edit, 10);
+    ok &= require(edit.hasMedia(), "EDIT tone preparation completes before transport");
     ok &= require(edit.setNominalVolume(0.0) && edit.play(), "EDIT plays with nominal silence");
     auto *audio = edit.pflFeed()->audio();
     if (!require(audio != nullptr, "private shared memory exists")) return 3;
@@ -257,6 +284,90 @@ int main(int argc, char **argv) {
                   "paused EDIT frame is captured at 1920x1080 with correct pixels");
     (void)edit.unload();
     ok &= require(!edit.captureStillFrame(), "unloaded EDIT cannot capture a stale frame");
+    pump(edit, 300);
+
+    const auto portrait = directory.filePath(QStringLiteral("portrait.png"));
+    const auto standard = directory.filePath(QStringLiteral("standard.png"));
+    const auto video = directory.filePath(QStringLiteral("standard.avi"));
+    const auto picture = [&](auto matches) {
+        QImage last;
+        QElapsedTimer timer;
+        timer.start();
+        do {
+            pump(edit, 40);
+            auto frame = edit.captureStillFrame();
+            if (frame) last = frame();
+            if (matches(last)) return true;
+        } while (timer.elapsed() < 2500);
+        if (!last.isNull()) {
+            const auto directory = qEnvironmentVariable("VTRPON_TEST_CAPTURE_DIR");
+            if (!directory.isEmpty()) last.save(directory + "/edit-framing-mismatch.png");
+            qWarning() << "EDIT framing mismatch" << last.size()
+                       << last.pixelColor(0, last.height()/2)
+                       << last.pixelColor(last.width()/2, last.height()/25)
+                       << last.pixelColor(last.width()/2, last.height()/2);
+        }
+        return false;
+    };
+    const auto shows = [&](VideoAspectMode mode) {
+        return picture([mode](const QImage &image) { return aspectTest::matches(image, mode); });
+    };
+    ok &= require(aspectTest::pattern(360, 640).save(portrait) &&
+                  aspectTest::pattern(640, 480).save(standard) &&
+                  edit.load(portrait, {VideoAspectMode::Fill}) && shows(VideoAspectMode::Fill),
+                  "portrait EDIT fills both edges from the first load");
+    ok &= require(edit.setVideoFraming({VideoAspectMode::Stretch}) && shows(VideoAspectMode::Stretch),
+                  "paused EDIT stretches the original uncropped frame");
+    ok &= require(edit.setVideoFraming({VideoAspectMode::Fit}) && shows(VideoAspectMode::Fit),
+                  "paused EDIT restores the original aspect ratio");
+    VideoFraming masked;
+    masked.cropPermille[VideoFraming::Left] = 400;
+    ok &= require(edit.setVideoFraming(masked) && picture([](const QImage &image) {
+        if (image.isNull()) return false;
+        const auto green = [&](int x) { return image.pixelColor(
+            image.width() * x / 100, image.height() / 2).green() > 180; };
+        // Portrait in Fit spans 34..66%. Masking 40% of that starts at 47%.
+        return !green(45) && green(48) && green(65) && !green(67);
+    }), "Fit crop is measured against the portrait picture, excluding its side bars");
+    masked.cropPermille[VideoFraming::Right] = 600;
+    ok &= require(edit.setVideoFraming(masked) && picture([](const QImage &image) {
+        return !image.isNull() && image.pixelColor(image.rect().center()).green() < 30;
+    }), "opposite edges meeting at 100 percent hide the entire picture");
+    masked.cropEnabled = false;
+    ok &= require(edit.setVideoFraming(masked) && shows(VideoAspectMode::Fit),
+                  "turning crop off restores the entire portrait");
+    ok &= require(edit.setVideoFraming(aspectTest::adjusted) && picture(aspectTest::matchesAdjusted),
+                  "paused EDIT keeps the unmasked region in place at half size");
+    auto zoomed = aspectTest::adjusted;
+    zoomed.cropEnabled = false;
+    zoomed.xBasisPoints = zoomed.yBasisPoints = 0;
+    zoomed.zoomPercent = 200;
+    ok &= require(edit.setVideoFraming(zoomed) && shows(VideoAspectMode::Fill),
+                  "zooming in clips the red strip, disabled crop keeps both edges");
+    ok &= require(edit.load(portrait, {VideoAspectMode::Stretch}) &&
+                  edit.load(standard, {VideoAspectMode::Fill}) && shows(VideoAspectMode::Fill),
+                  "rapid replacement uses the latest path and aspect mode");
+    ok &= require(edit.load(standard) && shows(VideoAspectMode::Fit),
+                  "the default mode resets a previously cropped sink");
+    ok &= require(aspectTest::makeClip(standard, video) &&
+                  edit.load(video, {VideoAspectMode::Stretch}) && shows(VideoAspectMode::Stretch),
+                  "4:3 video stretches in EDIT");
+    ok &= require(edit.play() && edit.setVideoFraming({VideoAspectMode::Fill}) &&
+                  shows(VideoAspectMode::Fill), "playing EDIT video changes to Fill");
+    ok &= require(edit.setVideoFraming(aspectTest::adjusted) && picture(aspectTest::matchesAdjusted),
+                  "playing EDIT adjusts size, position and all crop edges");
+    ok &= require(edit.pause(), "playing EDIT video pauses");
+    ok &= require(edit.setVideoFraming({VideoAspectMode::Fit}), "Fit is accepted immediately after pause");
+    ok &= require(shows(VideoAspectMode::Fit), "paused EDIT video restores Fit");
+    for (const auto *format : {"RGB", "I420"}) {
+        for (bool videoFile : {false, true}) {
+            const auto jpeg = directory.filePath(QString("edit-%1.%2").arg(format, videoFile ? "avi" : "jpg"));
+            ok &= require(aspectTest::makeJpegMedia(standard, jpeg, videoFile, format) &&
+                          edit.load(jpeg) && shows(VideoAspectMode::Fit),
+                          "EDIT preserves RGB/YCbCr JPEG colors in still images and video");
+        }
+    }
+    (void)edit.unload();
     pump(edit, 300);
     edit.requestShutdown();
     ok &= require(awaitShutdown([&] { return edit.shutdownComplete() && output.shutdownComplete(); }),

@@ -10,7 +10,7 @@ cmake -S "$vtrpon_source_dir" -B "$vtrpon_test_dir" -G Ninja \
   -DBUILD_TESTING=ON -DVTRPON_MAC_COMPOSITOR_TEST=OFF \
   -DVTRPON_BUILD_ATEM_ADDON=OFF -DVTRPON_BUILD_NETWORK_VIDEO_ADDON=OFF \
   -DVTRPON_BUILD_VST3_ADDON=OFF
-cmake --build "$vtrpon_test_dir" --target mac-capture-test --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
+cmake --build "$vtrpon_test_dir" --target mac-capture-test mac-camera-discovery-test --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
 # Requires a logged-in GUI for Metal. Sources in the shared test are software
 # fixtures registered only in the test process; no camera/mic/output is opened.
-ctest --test-dir "$vtrpon_test_dir" -R '^mac-capture-(native|frames|shared|demand|edit-audio|accessibility)$' --output-on-failure
+ctest --test-dir "$vtrpon_test_dir" -R '^mac-capture-(native|discovery|frames|shared|demand|edit-audio|accessibility)$' --output-on-failure

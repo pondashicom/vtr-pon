@@ -21,6 +21,11 @@
 #include <gst/video/video.h>
 #include <functional>
 #include <cmath>
+#include <system_error>
+
+struct LiveEditAudioTestAccess {
+    static auto &stops(LiveEditAudio &audio) { return audio.stops_; }
+};
 
 namespace {
 bool check(bool ok, const char *label) { qInfo() << (ok ? "PASS" : "FAIL") << label; return ok; }
@@ -233,9 +238,12 @@ bool captureDemandChecks() {
     // A used input still recovers while hidden; an unused registered input stays closed.
     manager.reportSourceFailure(camera, "Injected read failure");
     manager.setPreviewDevicePaths({});
+    pump(2000);
+    manager.setEditPreviewPath(camera);
+    manager.setEditPreviewPath({});
     const int recoveryFrames = frames;
     if (!check(waitFor([&] { return frames > recoveryFrames && manager.sourceAvailable(camera) &&
-        UvcFaultTest::liveSources.load() == 0; }, 7000), "hidden failed input recovers on a new frame and releases its probe")) return false;
+        UvcFaultTest::liveSources.load() == 0; }, 2500), "EDIT reselection preserves the original retry deadline and releases the hidden recovery probe")) return false;
     if (!check(errors == 1 && manager.latestThumbnail(unused).isNull() &&
         UvcFaultTest::createdSources.load() == before + 2, "recovery never activates the unrelated hidden camera")) return false;
     // Changing consumers while opening must reuse the same pending capture.
@@ -456,6 +464,27 @@ bool audioChecks() {
     return ok;
 }
 
+bool editAudioStopBatchChecks() {
+    LiveEditAudio audio(std::make_shared<EditPflFeed>());
+    auto &stops = LiveEditAudioTestAccess::stops(audio);
+    QString error;
+    // Match the Windows batch regression. A failed worker launch must still block reuse.
+    for (int i = 0; i < 100; ++i)
+        stops.push_back(AsyncPipelineStop::startWithLauncher(nullptr, {}, [](auto run) { run(); }));
+    auto failed = AsyncPipelineStop::startWithLauncher(nullptr, {}, [](auto) {
+        throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
+    });
+    stops.push_back(failed);
+    audio.processBus(nullptr);
+    qInfo() << "Stop records after polling 100 successes and one failure:" << stops.size();
+    bool ok = check(stops.size() == 1 && stops.front() == failed,
+                    "only the failed stop is retained without a bus");
+    ok &= check(!audio.start("coreaudio-input:blocked", {}, &error) && !error.isEmpty() &&
+                !audio.active() && testAudioSources.load() == 0,
+                "an unconfirmed stop still blocks the next EDIT input");
+    return ok;
+}
+
 bool editAudioSwitchChecks() {
     if (!check(substituteLiveAudioSource("vtrponcoreaudiosrc"), "EDIT audio fixture")) return false;
     auto feed = std::make_shared<EditPflFeed>();
@@ -487,16 +516,50 @@ bool editAudioSwitchChecks() {
     int ticks = 0;
     QTimer timer; timer.setInterval(5); QObject::connect(&timer, &QTimer::timeout, [&] { ++ticks; }); timer.start();
     pump(180);
-    if (!check(ticks > 5 && !audio.readyToStart() && testAudioOpens.load() == 1,
-               "waiting for audio stop keeps GUI responsive and does not open a competing input")) return false;
+    audio.processBus(&error);
+    if (!check(ticks > 5 && !audio.readyToStart() && testAudioOpens.load() == 1 &&
+               LiveEditAudioTestAccess::stops(audio).size() == 1,
+               "polling without a bus keeps a pending stop and does not open a competing input")) return false;
     holdTestAudioStop.store(false);
     if (!check(waitFor([&] { return audio.readyToStart(); }) &&
                audio.start("coreaudio-input:second", settings, &error), "next audio starts after confirmed stop")) return false;
     if (!check(waitFor([] { return testAudioOpens.load() == 2; }) && error.isEmpty(),
                "audio switching completes without a false UVC error")) return false;
     audio.stop();
-    return check(waitFor([&] { return audio.shutdownComplete(); }) && testAudioSources.load() == 0,
-                 "EDIT audio switch releases every capture");
+    if (!check(waitFor([&] { return audio.shutdownComplete(); }) && testAudioSources.load() == 0,
+               "EDIT audio switch releases every capture")) return false;
+
+    auto &stops = LiveEditAudioTestAccess::stops(audio);
+    audio.processBus(nullptr);
+    bool ok = check(stops.empty(), "successful stop is retired without a bus or another start");
+
+    // The failed opener reports its error on one tick. Its stop can finish later.
+    size_t maxRetained = 0;
+    for (int i = 0; i < 25; ++i) {
+        error.clear();
+        if (!audio.start("missing-input", settings, &error) ||
+            !waitFor([&] { audio.processBus(&error); return !error.isEmpty(); }) ||
+            audio.active() || !waitFor([&] { return audio.shutdownComplete(); }))
+            return check(false, "failed EDIT input reports its error and finishes stopping");
+        error.clear();
+        audio.processBus(&error);
+        if (!error.isEmpty()) return check(false, "a failed EDIT input reports its error only once");
+        maxRetained = std::max(maxRetained, stops.size());
+    }
+    qInfo() << "25 failed EDIT inputs: maximum retained stops after polling" << maxRetained;
+    ok &= check(maxRetained == 0 && testAudioSources.load() == 0,
+                "failed EDIT inputs leave no successful stops or capture sources behind");
+    if (!check(audio.start("coreaudio-input:recovered", settings, &error) && waitFor([&] {
+            audio.processBus(&error);
+            return audio.inputLevel().leftPeakDb > -60 && audio.outputLevel().leftPeakDb > -60;
+        }) && error.isEmpty(), "EDIT input and output levels recover after failed opens")) return false;
+    audio.stop();
+    if (!waitFor([&] { return audio.shutdownComplete(); })) return false;
+    audio.processBus(nullptr);
+    ok &= check(stops.empty() && testAudioSources.load() == 0,
+                "the recovered input releases its capture and stop record");
+    ok &= editAudioStopBatchChecks();
+    return ok;
 }
 
 bool playlistAccessibilityChecks() {

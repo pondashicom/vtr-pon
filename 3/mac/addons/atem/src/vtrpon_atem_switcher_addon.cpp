@@ -12,6 +12,9 @@
 #include "BMDSwitcherAPI.h"
 
 #include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <new>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
@@ -65,7 +68,7 @@ std::string connectFailureMessage(BMDSwitcherConnectToFailure reason,
   case bmdSwitcherConnectToFailureStateSyncTimedOut:
     return "The ATEM switcher state synchronization timed out.";
   default:
-    return "The ATEM USB connection failed.";
+    return usbOnly ? "The ATEM USB connection failed." : "The ATEM IP connection failed.";
   }
 }
 
@@ -113,6 +116,94 @@ std::string cfStringToUtf8(CFStringRef text) {
 }
 #endif
 
+// No SDK calls or UI work on the SDK callback thread. Detach synchronizes
+// with the last post before the host destroys its receiver.
+#ifdef _WIN32
+#define VTRPON_COM_CALL STDMETHODCALLTYPE
+#else
+#define VTRPON_COM_CALL
+#endif
+class ProgramObserver final : public IBMDSwitcherMixEffectBlockCallback {
+public:
+  ProgramObserver(VtrPonInputWake wake, void *context)
+      : wake_(wake), context_(context) {}
+  HRESULT VTRPON_COM_CALL QueryInterface(REFIID iid, void **out) override {
+    if (!out) return E_INVALIDARG;
+    *out = nullptr;
+#ifdef _WIN32
+    if (iid != __uuidof(IUnknown) && iid != IID_IBMDSwitcherMixEffectBlockCallback)
+#else
+    const auto unknown = CFUUIDGetUUIDBytes(IUnknownUUID);
+    const auto callback = IID_IBMDSwitcherMixEffectBlockCallback;
+    if (std::memcmp(&iid, &unknown, sizeof(iid)) != 0 &&
+        std::memcmp(&iid, &callback, sizeof(iid)) != 0)
+#endif
+      return E_NOINTERFACE;
+    *out = static_cast<IBMDSwitcherMixEffectBlockCallback *>(this);
+    AddRef();
+    return S_OK;
+  }
+  ULONG VTRPON_COM_CALL AddRef() override { return ++refs_; }
+  ULONG VTRPON_COM_CALL Release() override {
+    const ULONG remaining = --refs_;
+    if (!remaining) delete this;
+    return remaining;
+  }
+  HRESULT VTRPON_COM_CALL Notify(BMDSwitcherMixEffectBlockEventType event) override {
+    if (event == bmdSwitcherMixEffectBlockEventTypeProgramInputChanged) {
+      std::lock_guard lock(mutex_);
+      if (wake_) wake_(context_);
+    }
+    return S_OK;
+  }
+  void detach() {
+    std::lock_guard lock(mutex_);
+    wake_ = nullptr;
+    context_ = nullptr;
+  }
+private:
+  std::atomic<ULONG> refs_{1};
+  std::mutex mutex_;
+  VtrPonInputWake wake_;
+  void *context_;
+};
+// SDK objects may keep reporting cached identity after the link goes down.
+// The callback owns no host pointers and never calls back into the SDK.
+class LinkObserver final : public IBMDSwitcherCallback {
+public:
+  HRESULT VTRPON_COM_CALL QueryInterface(REFIID iid, void **out) override {
+    if (!out) return E_INVALIDARG;
+    *out = nullptr;
+#ifdef _WIN32
+    if (iid != __uuidof(IUnknown) && iid != IID_IBMDSwitcherCallback)
+#else
+    const auto unknown = CFUUIDGetUUIDBytes(IUnknownUUID);
+    const auto callback = IID_IBMDSwitcherCallback;
+    if (std::memcmp(&iid, &unknown, sizeof(iid)) != 0 &&
+        std::memcmp(&iid, &callback, sizeof(iid)) != 0)
+#endif
+      return E_NOINTERFACE;
+    *out = static_cast<IBMDSwitcherCallback *>(this);
+    AddRef();
+    return S_OK;
+  }
+  ULONG VTRPON_COM_CALL AddRef() override { return ++refs_; }
+  ULONG VTRPON_COM_CALL Release() override {
+    const ULONG remaining = --refs_;
+    if (!remaining) delete this;
+    return remaining;
+  }
+  HRESULT VTRPON_COM_CALL Notify(BMDSwitcherEventType event, BMDSwitcherVideoMode) override {
+    if (event == bmdSwitcherEventTypeDisconnected) disconnected_ = true;
+    return S_OK;
+  }
+  bool disconnected() const { return disconnected_.load(); }
+private:
+  std::atomic<ULONG> refs_ = 1;
+  std::atomic_bool disconnected_ = false;
+};
+#undef VTRPON_COM_CALL
+
 class AtemDevice {
 public:
   ~AtemDevice() { close(); }
@@ -154,6 +245,11 @@ public:
     }
 
     const std::wstring address = utf8ToWide(deviceAddressUtf8);
+    if (deviceAddressUtf8 && *deviceAddressUtf8 && address.empty()) {
+      error = "Invalid ATEM network address.";
+      close();
+      return false;
+    }
     BSTR addressBstr =
         SysAllocStringLen(address.data(), static_cast<UINT>(address.size()));
     if (!addressBstr) {
@@ -184,12 +280,28 @@ public:
 #else
     CFRelease(addressBstr);
 #endif
-    if (FAILED(result)) {
+    if (result != S_OK || !switcher_) {
       error = connectFailureMessage(failureReason, !deviceAddressUtf8 || !*deviceAddressUtf8);
       close();
       return false;
     }
 
+    if (deviceAddressUtf8 && *deviceAddressUtf8) {
+      auto *link = new (std::nothrow) LinkObserver;
+      if (!link || switcher_->AddCallback(link) != S_OK) {
+        releaseCom(link);
+        error = "Could not monitor the ATEM connection.";
+        close();
+        return false;
+      }
+      link_ = link;
+      if (switcher_->QueryInterface(IID_IBMDSwitcherIdentityInformation,
+              reinterpret_cast<void **>(&identity_)) != S_OK || !identity_) {
+        error = "Could not read the ATEM network identity.";
+        close();
+        return false;
+      }
+    }
     IBMDSwitcherMixEffectBlockIterator *iterator = nullptr;
     result = switcher_->CreateIterator(
         IID_IBMDSwitcherMixEffectBlockIterator,
@@ -209,8 +321,32 @@ public:
     return true;
   }
 
+  bool watch(VtrPonInputWake wake, void *context) {
+    if (!mixEffectBlock_ || observer_ || !wake) return false;
+    auto *observer = new (std::nothrow) ProgramObserver(wake, context);
+    if (!observer) return false;
+    if (mixEffectBlock_->AddCallback(observer) != S_OK) {
+      observer->detach();
+      observer->Release();
+      return false;
+    }
+    observer_ = observer;
+    return true;
+  }
+
   void close() {
+    if (observer_) {
+      observer_->detach();
+      mixEffectBlock_->RemoveCallback(observer_);
+      observer_->Release();
+      observer_ = nullptr;
+    }
     releaseCom(mixEffectBlock_);
+    releaseCom(identity_);
+    if (link_) {
+      switcher_->RemoveCallback(link_);
+      releaseCom(link_);
+    }
     releaseCom(switcher_);
     releaseCom(discovery_);
     pendingFtb_ = false;
@@ -221,6 +357,24 @@ public:
       comInitialized_ = false;
     }
 #endif
+  }
+
+  bool ipAddress(char *ip, uint32_t capacity) const {
+    if (!ip || !capacity || !identity_ || !link_ || link_->disconnected()) return false;
+#ifdef _WIN32
+    BSTR value = nullptr;
+    const auto result = identity_->GetIpAddress(&value);
+    const auto address = result == S_OK ? wideToUtf8(value) : std::string{};
+    SysFreeString(value);
+#else
+    CFStringRef value = nullptr;
+    const auto result = identity_->GetIpAddress(&value);
+    const auto address = result == S_OK ? cfStringToUtf8(value) : std::string{};
+    if (value) CFRelease(value);
+#endif
+    if (address.empty() || address.size() >= capacity || link_->disconnected()) return false;
+    writeMessage(ip, capacity, address);
+    return true;
   }
 
   bool productName(std::string &name, std::string &error) const {
@@ -365,6 +519,9 @@ private:
   bool desiredFtb_ = false;
   IBMDSwitcherDiscovery *discovery_ = nullptr;
   IBMDSwitcher *switcher_ = nullptr;
+  IBMDSwitcherIdentityInformation *identity_ = nullptr;
+  LinkObserver *link_ = nullptr;
+  ProgramObserver *observer_ = nullptr;
   IBMDSwitcherMixEffectBlock *mixEffectBlock_ = nullptr;
 };
 
@@ -492,6 +649,16 @@ const VtrPonSwitcherAddonApiV1 kApi{
 };
 
 } // namespace
+
+extern "C" VTRPON_SWITCHER_ADDON_EXPORT int VTRPON_SWITCHER_ADDON_CALL
+vtrpon_switcher_get_ip_v1(void *instance, char *ip, uint32_t capacity) {
+  return instance && static_cast<AtemDevice *>(instance)->ipAddress(ip, capacity);
+}
+
+extern "C" VTRPON_SWITCHER_ADDON_EXPORT int VTRPON_SWITCHER_ADDON_CALL
+vtrpon_switcher_watch_input_v1(void *instance, VtrPonInputWake wake, void *context) {
+  return instance && static_cast<AtemDevice *>(instance)->watch(wake, context);
+}
 
 extern "C" VTRPON_SWITCHER_ADDON_EXPORT const VtrPonSwitcherAddonApiV1 *
     VTRPON_SWITCHER_ADDON_CALL

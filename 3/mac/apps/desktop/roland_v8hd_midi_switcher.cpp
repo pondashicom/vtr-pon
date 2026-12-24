@@ -167,6 +167,10 @@ bool RolandV8HdMidiSwitcher::open(QString *errorDetail) {
 }
 
 void RolandV8HdMidiSwitcher::resetReceiveState() {
+  pacer_.reset();
+  lastHint_.invalidate();
+  hintPending_ = false;
+  tallyPollTimer_.setInterval(inputSync() && receiveProgramInputChanges_ ? 125 : 250);
   responseTimeout_.stop(); queryPending_ = modelReady_ = baselineKnown_ = false;
   localTarget_ = lastProgramInputNumber_ = 0; midiReceiveBuffer_.clear();
   localTargetDeadline_ = QDeadlineTimer(); programQuery_.reset();
@@ -353,6 +357,7 @@ QByteArray RolandV8HdMidiSwitcher::currentQueryAddress() const {
   return programQuery_.address();
 }
 bool RolandV8HdMidiSwitcher::sendProgramQuery() {
+  ++requests_;
   QString error;
   if (!sendSysEx(rolandSysEx(model_, settings_.midiDeviceId, 0x11,
           currentQueryAddress() + QByteArray::fromHex("000001")), &error)) {
@@ -362,6 +367,9 @@ bool RolandV8HdMidiSwitcher::sendProgramQuery() {
 }
 void RolandV8HdMidiSwitcher::requestTally() {
   if (queryPending_) return;
+  requests_ = 0;
+  hintPending_ = false;
+  if (inputSync() && receiveProgramInputChanges_) pacer_.begin();
   programQuery_.reset();
   panelModePending_ = model_ == RolandSwitcherModel::V8Hd || model_ == RolandSwitcherModel::V1Sdi;
   fadeAssignPending_ = model_ == RolandSwitcherModel::V1Sdi;
@@ -410,9 +418,31 @@ void RolandV8HdMidiSwitcher::parseDataSetMessage(const QByteArray &message) {
   emit diagnosticEvent(QStringLiteral("RX"), QString::fromLatin1(message.toHex(' ')));
   queryPending_ = false; responseTimeout_.stop();
   if (result == RolandProgramQuery::Result::More) { sendProgramQuery(); return; }
+  const int floor = requests_ == 1 ? 50 : requests_ == 2 ? 75 : 100;
+  const auto latency = pacer_.finish(tallyPollTimer_, floor);
   const int physical = programQuery_.input();
   const int source = rolandHasUsbMidiChoice(model_) ? (physical == settings_.sourceNumber-1 ? physical+1 : 0) : physical+1;
+  if (latency >= 0 && (!baselineKnown_ || source != lastProgramInputNumber_))
+    emit diagnosticEvent("TIMING", QStringLiteral("MIDI status %1 ms, %2 requests, interval %3 ms")
+                            .arg(latency).arg(requests_).arg(tallyPollTimer_.interval()));
   observeInput(source);
+  if (hintPending_ && tallyPollTimer_.isActive()) requestTally();
+}
+
+void RolandV8HdMidiSwitcher::inputHint(unsigned status, unsigned data1, unsigned data2) {
+  if (!inputSync() || !receiveProgramInputChanges_ || !modelReady_) return;
+  const unsigned kind = status & 0xf0;
+  const bool channel = model_ == RolandSwitcherModel::Vr4Hd &&
+                       kind == 0xb0 && data1 == 14 && data2 < 4;
+  const bool banked = (model_ == RolandSwitcherModel::V1Sdi ||
+                       model_ == RolandSwitcherModel::V1Hd) && kind == 0xc0 && data1 <= 7;
+  // The bank can also mean PST or memory. Only a fresh PGM query may take.
+  if (!channel && !banked) return;
+  if (lastHint_.isValid() && lastHint_.elapsed() < 50) return;
+  lastHint_.start();
+  emit diagnosticEvent("HINT", QStringLiteral("MIDI input activity, checking PGM"));
+  if (queryPending_) hintPending_ = true;
+  else requestTally();
 }
 void RolandV8HdMidiSwitcher::markMidiReady() {
   if (modelReady_) return;
@@ -425,13 +455,14 @@ void RolandV8HdMidiSwitcher::observeInput(int sourceNumber) {
   baselineKnown_ = true;
   markMidiReady();
   if (!baseline) {
+    emit programInputBaseline(sourceNumber);
     lastProgramInputNumber_ = sourceNumber;
     emit diagnosticEvent("BASELINE", QStringLiteral("Initial input state %1; no ON AIR request.").arg(sourceNumber));
     return;
   }
   if (localTarget_) {
     if (sourceNumber == localTarget_) {
-      localTarget_ = 0; lastProgramInputNumber_ = sourceNumber; return;
+      localTarget_ = 0; lastProgramInputNumber_ = sourceNumber; emit programInputBaseline(sourceNumber); return;
     }
     if (!localTargetDeadline_.hasExpired()) return;
     localTarget_ = 0;
@@ -643,6 +674,11 @@ void RolandV8HdMidiSwitcher::pollMac() {
     return;
   }
   for (const auto &message : messages) {
+    if ((message.size() == 2 || message.size() == 3) && (message[0] & 0xf0) != 0xf0) {
+      inputHint(static_cast<unsigned char>(message[0]), message[1],
+                message.size() == 3 ? message[2] : 0);
+      continue;
+    }
     // Channel voice messages do not identify a PGM input. The next RQ1 reads
     // the actual source, including any source change caused by memory recall.
     parseDataSetMessage(message);

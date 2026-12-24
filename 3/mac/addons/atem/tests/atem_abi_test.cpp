@@ -11,8 +11,11 @@ int main() {
   int64_t input = -77;
   int black = -1, transition = -1;
   CHECK(!api->open(nullptr, "", error, sizeof(error)) && error[0]);
+  CHECK(!vtrpon_switcher_get_ip_v1(nullptr, name, sizeof(name)));
   for (int i = 0; i < 10; ++i) {
     void *device = api->create(); CHECK(device);
+    CHECK(!vtrpon_switcher_get_ip_v1(device, name, sizeof(name)));
+    CHECK(!vtrpon_switcher_get_ip_v1(device, nullptr, 0));
     CHECK(!api->getProductName(device, name, sizeof(name), error, sizeof(error)));
     CHECK(!api->getProgramInput(device, &input, error, sizeof(error)) && input == -77);
     CHECK(!api->setProgramInput(device, 1, error, sizeof(error)));

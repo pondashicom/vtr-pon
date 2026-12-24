@@ -13,10 +13,12 @@
 #include "media_thumbnailer.h"
 #include "playlist_view_roles.h"
 #include "controller_scaling.h"
+#include "mac_widget_style.h"
 #include "controller_window_scaling.h"
 #include <QVBoxLayout>
 #include "controller_settings_dialog.h"
 #include "controller_settings.h"
+#include "platform_capabilities.h"
 #include "settings_style.h"
 #include "addon_management_page.h"
 #include "addon_runtime_guidance.h"
@@ -90,6 +92,11 @@
 #include <algorithm>
 #include <cstdio>
 #include <functional>
+#ifdef Q_OS_MACOS
+#include <csignal>
+#include <cerrno>
+#include <unistd.h>
+#endif
 #include <memory>
 
 namespace {
@@ -1307,7 +1314,12 @@ int verifyAddonRuntimeGuidance(QApplication &application) {
     auto *download = widget.findChild<QPushButton *>(QStringLiteral("addonRuntimeDownload"));
     auto *retry = widget.findChild<QPushButton *>(QStringLiteral("addonRuntimeRetry"));
     CHECK(message && download && retry && download->isVisible() && retry->isEnabled());
-    CHECK(message->text().contains(kind == AddonRuntimeKind::Atem ? QStringLiteral("ATEM Switchers Software") : QStringLiteral("NDI Runtime 6")));
+    CHECK(message->text().contains(kind == AddonRuntimeKind::Atem ? QStringLiteral("ATEM Switchers Software") :
+#ifdef Q_OS_MACOS
+        QStringLiteral("NDI Runtime for macOS")));
+#else
+        QStringLiteral("NDI Runtime 6")));
+#endif
     CHECK(widget.downloadUrl().scheme() == QStringLiteral("https"));
     CHECK(widget.downloadUrl().host() == (kind == AddonRuntimeKind::Atem ? QStringLiteral("www.blackmagicdesign.com") : QStringLiteral("ndi.link")));
     receiver.opened.clear(); download->click(); CHECK(receiver.opened == widget.downloadUrl());
@@ -1539,6 +1551,14 @@ int verifyMissingAddons(QApplication &application) {
   return 0;
 }
 
+QString vstScanFixtureMode(const QString &path) {
+#ifdef Q_OS_MACOS
+  return QDir(path).filePath("Contents/scan-mode");
+#else
+  return path;
+#endif
+}
+
 int verifyVstScanUi(QApplication &application) {
   using namespace vtrpon;
   const QDir fixture(application.applicationDirPath());
@@ -1547,6 +1567,9 @@ int verifyVstScanUi(QApplication &application) {
   CHECK(japanese.load(application.arguments().value(2)));
   CHECK(application.installTranslator(&japanese));
   CHECK(applyControllerSkin(application, QStringLiteral("hardware")));
+#ifdef Q_OS_MACOS
+  application.setProperty("vtrpon.vstScanRoots", QStringList{fixture.filePath("common/VST3")});
+#endif
   auto &service = VstService::instance();
   CHECK(service.available() && service.setEnabled(true));
   QPushButton button;
@@ -1600,7 +1623,14 @@ int verifyVstScanUi(QApplication &application) {
     CloseHandle(child);
   }
 #endif
-  QFile module(hanging);
+#ifdef Q_OS_MACOS
+  QFile pidFile(hanging + ".pid");
+  CHECK(pidFile.open(QIODevice::ReadOnly));
+  const auto pid = pid_t(pidFile.readAll().trimmed().toLongLong());
+  CHECK(pid > 0);
+  CHECK(wait([&] { return kill(pid, 0) != 0 && errno == ESRCH; }));
+#endif
+  QFile module(vstScanFixtureMode(hanging));
   CHECK(module.open(QIODevice::WriteOnly | QIODevice::Truncate));
   CHECK(module.write("ok") == 2); module.close();
   scan->click();
@@ -1622,7 +1652,11 @@ int verifyVstScanUi(QApplication &application) {
   CHECK(!service.scanProgress().error.isEmpty());
   CHECK(status->text().contains(QStringLiteral("検索できませんでした")));
   CHECK(QFile::rename(helper + ".saved", helper));
+#ifdef Q_OS_MACOS
+  application.setProperty("vtrpon.vstScanRoots", QStringList{fixture.filePath("empty")});
+#else
   CHECK(qputenv("CommonProgramW6432", fixture.filePath("empty").toUtf8()));
+#endif
   scan->click();
   CHECK(wait([&] { return !service.scanning(); }));
   CHECK(service.plugins().isEmpty() && service.scanProgress().error.isEmpty());
@@ -1641,20 +1675,53 @@ int verifyVstScanInChild(QApplication &application) {
   CHECK(fixture.mkpath("audio-addons") && fixture.mkpath("common/VST3/b-bundle.vst3/Contents") &&
         fixture.mkpath("local"));
   for (const QString &relative : {QStringLiteral("common/VST3/a-good.vst3"),
+#ifdef Q_OS_MACOS
+      QStringLiteral("common/VST3/b-bundle.vst3"),
+#endif
       QStringLiteral("common/VST3/b-bundle.vst3/Contents/inner.vst3"),
       QStringLiteral("common/VST3/z-hang.vst3")}) {
-    QFile module(fixture.filePath(relative));
+    const auto modulePath = fixture.filePath(relative);
+#ifdef Q_OS_MACOS
+    CHECK(QDir().mkpath(QDir(modulePath).filePath("Contents")));
+#endif
+    QFile module(vstScanFixtureMode(modulePath));
     CHECK(module.open(QIODevice::WriteOnly));
     CHECK(module.write(relative.contains("hang") ? "hang" : "ok") > 0);
   }
-  const QString controller = fixture.filePath("test.exe");
+#ifdef Q_OS_MACOS
+  const auto controller = fixture.filePath("test-controller");
+  const auto helper = fixture.filePath("audio-addons/vtr-pon-vst3-addon.app/Contents/MacOS/vtr-pon-vst3-addon");
+  CHECK(QDir().mkpath(QFileInfo(helper).absolutePath()));
+#else
+  const auto controller = fixture.filePath("test.exe");
+  const auto helper = fixture.filePath("audio-addons/vtr-pon-vst3-addon.exe");
+#endif
   CHECK(QFile::copy(application.applicationFilePath(), controller));
-  CHECK(QFile::copy(application.applicationFilePath(), fixture.filePath("audio-addons/vtr-pon-vst3-addon.exe")));
+  CHECK(QFile::copy(application.applicationFilePath(), helper));
+#ifdef Q_OS_MACOS
+  const auto bundle = fixture.filePath("audio-addons/vtr-pon-vst3-addon.app");
+  QFile plist(QDir(bundle).filePath("Contents/Info.plist"));
+  CHECK(plist.open(QIODevice::WriteOnly));
+  CHECK(plist.write("<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>"
+      "<key>CFBundleIdentifier</key><string>com.pondashi.vtrpon3.test.vst-scan</string>"
+      "<key>CFBundleExecutable</key><string>vtr-pon-vst3-addon</string>"
+      "<key>CFBundlePackageType</key><string>APPL</string></dict></plist>") > 0);
+  plist.close();
+  QProcess signer;
+  signer.start("/usr/bin/codesign", {"--force", "--sign", "-", "--timestamp=none", bundle});
+  CHECK(signer.waitForStarted(5000) && signer.waitForFinished(5000));
+  CHECK(signer.exitStatus() == QProcess::NormalExit && signer.exitCode() == 0);
+#endif
   auto environment = QProcessEnvironment::systemEnvironment();
+#ifdef Q_OS_MACOS
+  environment.insert("VTRPON_VST3_ADDON_FILE", helper);
+  environment.insert("QT_PLUGIN_PATH", application.libraryPaths().join(QDir::listSeparator()));
+#else
   environment.insert("CommonProgramW6432", fixture.filePath("common"));
   environment.insert("LOCALAPPDATA", fixture.filePath("local"));
   environment.insert("QT_QPA_PLATFORM_PLUGIN_PATH",
       QDir(application.applicationDirPath()).filePath("platforms"));
+#endif
   QProcess child;
   child.setProcessEnvironment(environment);
   child.setProcessChannelMode(QProcess::ForwardedChannels);
@@ -1711,9 +1778,10 @@ int main(int argc, char *argv[]) {
   }
   if (argc == 7 && QByteArray(argv[1]) == "--scan" && QByteArray(argv[3]) == "--result") {
     QCoreApplication probe(argc, argv);
-    QFile module(QString::fromLocal8Bit(argv[2]));
+    const auto modulePath = QString::fromLocal8Bit(argv[2]);
+    QFile module(vstScanFixtureMode(modulePath));
     if (module.open(QIODevice::ReadOnly) && module.readAll() == "hang") {
-      QFile pid(module.fileName() + ".pid");
+      QFile pid(modulePath + ".pid");
       if (pid.open(QIODevice::WriteOnly)) pid.write(QByteArray::number(probe.applicationPid()));
       pid.close();
 #ifdef Q_OS_WIN
@@ -1727,7 +1795,7 @@ int main(int argc, char *argv[]) {
     QFile result(QString::fromLocal8Bit(argv[4]));
     if (!result.open(QIODevice::WriteOnly)) return 2;
     result.write(QJsonDocument(QJsonArray{QJsonObject{{"uid", QString(32, '1')},
-        {"name", QFileInfo(module.fileName()).fileName()}, {"vendor", "Test"}}}).toJson());
+        {"name", QFileInfo(modulePath).fileName()}, {"vendor", "Test"}}}).toJson());
     return 0;
   }
   if (argc == 2 && QByteArray(argv[1]) == "--operator-monitor-shutdown-child") {
@@ -1763,6 +1831,9 @@ int main(int argc, char *argv[]) {
               .filePath(QStringLiteral("switcher-settings.ini"))
               .toUtf8());
   QApplication application(argc, argv);
+#ifdef Q_OS_MACOS
+  vtrpon::installMacComboPopupStyle(application);
+#endif
   if (application.arguments().contains(QStringLiteral("--addon-runtime-only"))) {
     QTranslator english;
     CHECK(english.load(application.applicationDirPath() + QStringLiteral("/vtrpon_en.qm")));
@@ -1800,10 +1871,13 @@ int main(int argc, char *argv[]) {
     return verifyStillCaptureControls(application);
   if (application.arguments().contains(QStringLiteral("--verify-missing-addons")))
     return verifyMissingAddons(application);
-  CHECK(verifyMissingAddonsInChild(application) == 0);
-  if (application.arguments().contains(QStringLiteral("--verify-addon-absence-only"))) return 0;
-  CHECK(verifyVstScanInChild(application) == 0);
-  CHECK(verifyAbsentDeckLinkSettings() == 0);
+  const bool keyboardOnly = application.arguments().contains(QStringLiteral("--verify-keyboard-only"));
+  if (!keyboardOnly) {
+    CHECK(verifyMissingAddonsInChild(application) == 0);
+    if (application.arguments().contains(QStringLiteral("--verify-addon-absence-only"))) return 0;
+    CHECK(verifyVstScanInChild(application) == 0);
+    CHECK(verifyAbsentDeckLinkSettings() == 0);
+  }
   {
     QWidget window;
     auto *layout = new QVBoxLayout(&window);
@@ -1886,7 +1960,12 @@ int main(int argc, char *argv[]) {
     application.processEvents();
     press(dialogCombo, Qt::Key_Down);
     CHECK(dialogCombo->currentIndex() == 1 && panel->selectedItemId() == ids[0]);
+    // Cocoa may open the dialog combo's popup while processing the arrow.
+    // Close it explicitly before testing a different window's shortcuts.
+    dialogCombo->hidePopup();
     dialog.hide();
+    application.processEvents();
+    CHECK(!QApplication::activePopupWidget());
     window.activateWindow();
     combo->showPopup();
     QElapsedTimer popupWait;
@@ -1900,17 +1979,28 @@ int main(int argc, char *argv[]) {
     press(combo->view(), Qt::Key_Down);
     CHECK(combo->view()->currentIndex().row() > popupRow);
     CHECK(panel->selectedItemId() == ids[0]);
+    press(combo->view(), Qt::Key_Escape);
     combo->hidePopup();
+    window.activateWindow();
+    application.processEvents();
+    CHECK(!QApplication::activePopupWidget());
     // An empty active playlist consumes arrows without jumping to controls.
     const int emptyPlaylist = model.createPlaylist();
     CHECK(model.setActivePlaylistNumber(emptyPlaylist));
     CHECK(list->count() == 0);
     for (const int key : {Qt::Key_Up, Qt::Key_Down}) {
       pflButton->setFocus();
+      application.processEvents();
       press(pflButton, key);
+      if (panel->selectedItemId() != 0 || window.focusWidget() != list)
+        qWarning() << "Empty playlist focus" << key << panel->selectedItemId()
+                   << window.focusWidget() << QApplication::focusWidget()
+                   << QApplication::activePopupWidget() << QApplication::activeModalWidget()
+                   << list->isVisible() << list->isEnabled();
       CHECK(panel->selectedItemId() == 0 && window.focusWidget() == list);
     }
   }
+  if (keyboardOnly) return 0;
   {
     PlaylistModel deleteModel;
     ControllerOperations deleteOperations;
@@ -3061,37 +3151,57 @@ int main(int argc, char *argv[]) {
     auto *nativeTake = modePanel.findChild<QPushButton *>("playlistOnAirButton");
     CHECK(nativeStatus && nativeTake);
     modeList->setCurrentRow(0);
-    modeModel.setCueItemState(modeIds[0], PlaylistCueState::Loading);
-    CHECK(nativeStatus->isVisible() && nativeStatus->text() == QStringLiteral("PPT: PREPARING"));
-    CHECK(nativeTake->isEnabled()); // Preparing sources still accept a queued TAKE.
-    modeModel.setCueItemState(modeIds[0], PlaylistCueState::Ready);
-    CHECK(nativeStatus->text() == QStringLiteral("PPT: READY"));
-    CHECK(nativeStatus->toolTip() == QStringLiteral("Ready for ON AIR."));
-    modeModel.setCueItemState(modeIds[0], PlaylistCueState::Error, QStringLiteral("Office disconnected"));
-    CHECK(nativeStatus->text() == QStringLiteral("PPT: ERROR"));
-    CHECK(nativeStatus->toolTip() == QStringLiteral("Office disconnected"));
-    {
-      QTranslator japaneseCueTranslator;
-      CHECK(japaneseCueTranslator.load(QCoreApplication::applicationDirPath()
-                                      + QStringLiteral("/vtrpon_ja.qm")));
-      CHECK(application.installTranslator(&japaneseCueTranslator));
-      QApplication::processEvents();
-      CHECK(nativeStatus->text() == QStringLiteral("PPT：準備エラー"));
+    if (vtrpon::platformFeatureImplemented(vtrpon::PlatformFeature::PowerPoint)) {
       modeModel.setCueItemState(modeIds[0], PlaylistCueState::Loading);
-      CHECK(nativeStatus->text() == QStringLiteral("PPT：準備中"));
+      CHECK(nativeStatus->isVisible() && nativeStatus->text() == QStringLiteral("PPT: PREPARING"));
+      CHECK(nativeTake->isEnabled()); // Preparing sources still accept a queued TAKE.
       modeModel.setCueItemState(modeIds[0], PlaylistCueState::Ready);
-      CHECK(nativeStatus->text() == QStringLiteral("PPT：スタンバイ完了"));
-      CHECK(nativeStatus->toolTip() == QStringLiteral("スタンバイ完了です。"));
-      if (const auto screenshot = qgetenv("VTRPON_TEST_PPT_CUE_SCREENSHOT"); !screenshot.isEmpty()) {
-        QFile style(QString::fromLocal8Bit(qgetenv("VTRPON_TEST_PPT_CUE_STYLE")));
-        CHECK(style.open(QIODevice::ReadOnly));
-        modePanel.setStyleSheet(QString::fromUtf8(style.readAll()));
+      CHECK(nativeStatus->text() == QStringLiteral("PPT: READY"));
+      CHECK(nativeStatus->toolTip() == QStringLiteral("Ready for ON AIR."));
+      modeModel.setCueItemState(modeIds[0], PlaylistCueState::Error, QStringLiteral("Office disconnected"));
+      CHECK(nativeStatus->text() == QStringLiteral("PPT: ERROR"));
+      CHECK(nativeStatus->toolTip() == QStringLiteral("Office disconnected"));
+      {
+        QTranslator japaneseCueTranslator;
+        CHECK(japaneseCueTranslator.load(QCoreApplication::applicationDirPath()
+                                        + QStringLiteral("/vtrpon_ja.qm")));
+        CHECK(application.installTranslator(&japaneseCueTranslator));
         QApplication::processEvents();
-        CHECK(modePanel.grab().save(QString::fromLocal8Bit(screenshot)));
-        modePanel.setStyleSheet({});
+        CHECK(nativeStatus->text() == QStringLiteral("PPT：準備エラー"));
+        modeModel.setCueItemState(modeIds[0], PlaylistCueState::Loading);
+        CHECK(nativeStatus->text() == QStringLiteral("PPT：準備中"));
+        modeModel.setCueItemState(modeIds[0], PlaylistCueState::Ready);
+        CHECK(nativeStatus->text() == QStringLiteral("PPT：スタンバイ完了"));
+        CHECK(nativeStatus->toolTip() == QStringLiteral("スタンバイ完了です。"));
+        if (const auto screenshot = qgetenv("VTRPON_TEST_PPT_CUE_SCREENSHOT"); !screenshot.isEmpty()) {
+          QFile style(QString::fromLocal8Bit(qgetenv("VTRPON_TEST_PPT_CUE_STYLE")));
+          CHECK(style.open(QIODevice::ReadOnly));
+          modePanel.setStyleSheet(QString::fromUtf8(style.readAll()));
+          QApplication::processEvents();
+          CHECK(modePanel.grab().save(QString::fromLocal8Bit(screenshot)));
+          modePanel.setStyleSheet({});
+        }
+        application.removeTranslator(&japaneseCueTranslator);
+        QApplication::processEvents();
       }
-      application.removeTranslator(&japaneseCueTranslator);
-      QApplication::processEvents();
+    } else {
+      // Imported Windows playlists remain inspectable on Mac; native Office
+      // readiness must never make the unsupported TAKE action available.
+      for (const auto *language : {"en", "ja"}) {
+        QTranslator catalog;
+        CHECK(catalog.load(application.applicationDirPath() + "/vtrpon_" + language + ".qm"));
+        CHECK(application.installTranslator(&catalog));
+        application.processEvents();
+        for (const auto state : {PlaylistCueState::Loading, PlaylistCueState::Ready, PlaylistCueState::Error}) {
+          modeModel.setCueItemState(modeIds[0], state, "Office disconnected");
+          CHECK(nativeStatus->isVisible() && !nativeTake->isEnabled());
+          CHECK(nativeStatus->text() == vtrpon::uiText("platform.powerpoint.short"));
+          CHECK(nativeStatus->toolTip() == vtrpon::uiText(vtrpon::platformFeatureUnavailableTextId(
+              vtrpon::PlatformFeature::PowerPoint)));
+        }
+        application.removeTranslator(&catalog);
+        application.processEvents();
+      }
     }
     modeList->setCurrentRow(1);
     CHECK(!nativeStatus->isVisible());
@@ -3196,7 +3306,11 @@ int main(int argc, char *argv[]) {
     CHECK(!conversionPanel.allowItemAction(
         conversionId, PlaylistItemAction::OnAir));
     CHECK(conversionInfo.severity() == UserInfoSeverity::Warning);
-    CHECK(conversionInfo.text().contains(QStringLiteral("ON AIR")));
+    if (vtrpon::platformFeatureImplemented(vtrpon::PlatformFeature::PowerPoint))
+      CHECK(conversionInfo.text().contains(QStringLiteral("ON AIR")));
+    else
+      CHECK(conversionInfo.text() == vtrpon::uiText(vtrpon::platformFeatureUnavailableTextId(
+          vtrpon::PlatformFeature::PowerPoint)));
 
     PlaylistItemRegistration replacementA;
     replacementA.filePath = imageB.fileName();
@@ -4327,17 +4441,25 @@ int main(int argc, char *argv[]) {
   CHECK(model.itemCount(2) == 2);
 
   const auto dragTab = [tabs](int from, int to) -> bool {
+    // Marker coordinates are logical pixels. Render to a logical-size image,
+    // as the other paint contracts do, rather than a Retina-sized grab.
+    const auto renderTabs = [tabs] {
+      QImage image(tabs->size(), QImage::Format_ARGB32_Premultiplied);
+      image.fill(Qt::transparent);
+      tabs->render(&image);
+      return image;
+    };
     const QPointF start = tabs->tabRect(from).center();
     const QPointF end = tabs->tabRect(to).center();
     QMouseEvent press(QEvent::MouseButtonPress, start, tabs->mapToGlobal(start.toPoint()),
                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(tabs, &press);
-    const QImage beforeDrag = tabs->grab().toImage();
+    const QImage beforeDrag = renderTabs();
     const int sourceNumber = tabs->tabData(from).toInt();
     QMouseEvent move(QEvent::MouseMove, end, tabs->mapToGlobal(end.toPoint()),
                      Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(tabs, &move);
-    const QImage duringDrag = tabs->grab().toImage();
+    const QImage duringDrag = renderTabs();
     const bool orderUnchanged = tabs->tabData(from).toInt() == sourceNumber;
     const bool ghostVisible = duringDrag != beforeDrag;
     const bool validTarget = tabs->tabData(to).toInt() > 0;

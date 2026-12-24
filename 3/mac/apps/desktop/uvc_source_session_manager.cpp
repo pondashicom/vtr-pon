@@ -40,6 +40,7 @@ constexpr int kEditPreviewFps = 15;
 constexpr GstClockTime kShutdownStateTimeout = 2 * GST_SECOND;
 constexpr qint64 kFrameTimeoutMs = 5000;
 constexpr qint64 kRetryIntervalMs = 3000;
+constexpr qint64 kRepeatedCameraFailureRetryMs = 60000;
 constexpr qint64 kShutdownWorkerGraceMs = 3000;
 
 qint64 monotonicMs()
@@ -452,7 +453,8 @@ public:
         updateEditValve(previous);
         if (!devicePath.isEmpty()) {
             QString detail;
-            if (!ensureSource(devicePath, &detail) && !detail.isEmpty())
+            if (retryAfterMs_.value(devicePath) <= monotonicMs() &&
+                !ensureSource(devicePath, &detail) && !detail.isEmpty())
                 reportSourceFailure(devicePath, detail);
             updateEditValve(devicePath);
         }
@@ -513,7 +515,10 @@ public:
             ++session->errorGeneration;
             session->errorDetail = detail;
         }
-        retryAfterMs_.insert(path, monotonicMs() + kRetryIntervalMs);
+        const bool repeatedCameraFailure = path.startsWith(QLatin1StringView("avfoundation:")) &&
+            failedDevicePaths_.contains(path);
+        retryAfterMs_.insert(path, monotonicMs() +
+            (repeatedCameraFailure ? kRepeatedCameraFailureRetryMs : kRetryIntervalMs));
         const bool wasHealthy = healthyDevicePaths_.remove(path);
         const bool firstFailure = !failedDevicePaths_.contains(path);
         failedDevicePaths_.insert(path);

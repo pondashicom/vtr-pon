@@ -255,11 +255,28 @@ public:
     CHECK(until([&] { return controller.isShutdownComplete(); }));
     // Existing setting keys still round-trip through JSON without a schema migration.
     auto store = makeControllerSettings();
+    store.setValue("switcher/atem/connectionMode", "lan");
+    store.setValue("switcher/atem/ipAddress", "192.168.10.240");
     const auto snapshot = controllerSettingsSnapshot(store);
     CHECK(snapshot.contains("switcher/rolandV8Hd/sourceNumber"));
+    CHECK(snapshot.value("switcher/atem/connectionMode") == "lan");
+    CHECK(snapshot.value("switcher/atem/ipAddress") == "192.168.10.240");
     const auto exported = temporary.filePath("settings.json"); CHECK(exportControllerSettings(store, exported));
     QSettings restored(temporary.filePath("restored.ini"), QSettings::IniFormat);
     CHECK(importControllerSettings(restored, exported) && controllerSettingsSnapshot(restored) == snapshot);
+    auto legacy = snapshot;
+    legacy.remove("switcher/atem/connectionMode");
+    CHECK(!replaceControllerSettings(restored, legacy));
+    for (const QJsonValue &ip : {QJsonValue(""), QJsonValue("atem.local"), QJsonValue(1234)}) {
+      auto invalid = snapshot;
+      invalid.insert("switcher/atem/ipAddress", ip);
+      CHECK(!replaceControllerSettings(restored, invalid));
+    }
+    CHECK(controllerSettingsSnapshot(restored) == snapshot);
+    legacy.remove("switcher/atem/ipAddress");
+    CHECK(replaceControllerSettings(restored, legacy));
+    CHECK(controllerSettingsSnapshot(restored).value("switcher/atem/connectionMode") == "usb");
+    CHECK(!restored.contains("switcher/atem/ipAddress"));
     std::puts("PASS switcher report: fake-worker isolation, page split, session lifecycle, bounded/redacted JSON, background save and intercepted mailto/folder, legacy settings");
     return true;
   }

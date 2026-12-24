@@ -63,6 +63,22 @@ private:
 
 class SwitcherControlTest {
 public:
+  static std::function<void(int)> attach(SwitcherController &controller, RolandSwitcherModel device,
+                                         bool usbMidi, int source) {
+    controller.deviceFactory_ = [](bool, bool, QObject *parent) { return new FakeSwitcher(parent); };
+    SwitcherControlSettings settings;
+    settings.rolandV8HdEnabled = true;
+    settings.rolandModel = device;
+    RolandModelSettings model;
+    model.sourceNumber = source;
+    model.takeOnAirWhenProgramSelected = model.takeProgramWhenOnAir = true;
+    model.useUsbMidi = usbMidi;
+    setActiveRolandSettings(settings, model);
+    settings.timingProfiles[settings.timingKey()] = {1, true, true, 3, 2, 30000};
+    controller.applySettings(settings);
+    return [&controller](int source) { controller.device_->programInputChanged(source); };
+  }
+
   static bool run(ProgramPlayoutController *program) {
     QTemporaryDir directory;
     if (!directory.isValid()) return false;
@@ -77,6 +93,15 @@ public:
       legacy.sync();
     }
     auto persisted = loadSwitcherControlSettings();
+    if (persisted.atemConnection != AtemConnection{}) return false;
+    for (const char *bad : {"", "0.0.0.0", "255.255.255.255", "224.0.0.1", "127.0.0.1",
+                            "10.1", "10.0.0.256", "010.0.0.1", "atem.local", "::1",
+                            "192.168.1.1:9910", "http://10.0.0.1", "1.2.3.4\n"}) {
+      persisted.atemConnection = {"lan", bad};
+      if (saveSwitcherControlSettings(persisted) || loadSwitcherControlSettings().atemConnection != AtemConnection{})
+        return false;
+    }
+    persisted.atemConnection = {"lan", "192.168.10.240"};
     if (persisted.rolandModel != RolandSwitcherModel::V8Hd ||
         persisted.rolandV8HdSourceNumber != 8 || !persisted.takeProgramWhenOnAir)
       return false;
@@ -84,6 +109,10 @@ public:
     persisted.rolandVr50HdHost = "127.0.0.1";
     persisted.rolandVr50HdSourceNumber = 4;
     persisted.rolandVr50HdTakeOnAirWhenProgramSelected = true;
+    persisted.timingProfiles.insert(persisted.timingKey(), {2, true, false, 3, 2, 59940});
+    persisted.timingProfiles.insert("atem", {1, false, true, 0, 6, 24000});
+    if (persisted.timing().delayMs(3) != 50 || persisted.timingProfiles.value("atem").delayMs(6) != 250)
+      return false;
     if (!saveSwitcherControlSettings(persisted) || loadSwitcherControlSettings() != persisted)
       return false;
     for (const auto &profile : rolandSwitcherProfiles()) {
@@ -222,7 +251,33 @@ public:
     flush();
     expect(takes == 2 && controller.switcherReady(),
            "Roland notifications ignored after switching to ATEM");
+    old = controller.device_;
+    queueNotifications(old);
+    settings.atemConnection = {"lan", "192.168.10.240"};
+    controller.applySettings(settings);
+    expect(!controller.switcherReady() && old != controller.device_, "LAN starts a fresh session");
+    controller.handleProgramOnAirChanged(true);
+    controller.handleProgramFtbChanged(true);
+    flush();
+    expect(takes == 2 && controller.switcherReady() && commandSequence.load() == 0,
+           "old USB events and commands during LAN connection are discarded");
+    const auto generation = controller.deviceGeneration_;
+    settings.atemConnection.ipAddress = "192.168.10.241";
+    controller.applySettings(settings);
+    flush();
+    expect(controller.deviceGeneration_ == generation + 1 && controller.switcherReady(),
+           "changing the IP replaces the adapter");
+    controller.retryConnection();
+    flush();
+    expect(controller.deviceGeneration_ == generation + 2 && controller.switcherReady() && takes == 2,
+           "manual reconnect does not cause a take");
     controller.device_->programInputChanged(1);
+    settings.timingProfiles["atem"].startFrames = 6;
+    controller.applySettings(settings);
+    controller.device_->programInputChanged(1);
+    controller.device_->programInputChanged(2);
+    flush();
+    expect(takes == 3, "leaving before delayed take cancels it");
     expect(takes == 3, "current ATEM notification takes");
 
     old = controller.device_;
@@ -237,8 +292,31 @@ public:
     expect(outboundSuppressedDuringTake && commandSequence.load() == 0,
            "PROGRAM and FTB state changes during received takes do not echo outbound");
     expect(!controller.suppressProgramToSwitcher_, "received take restores outbound state");
-    // Subsequent UI-originated Program state events must still reach the adapter.
+    // A submitted sample and a displayed sample belong to different stages.
+    struct Display final : SwitcherPlayout {
+      SwitcherFrame state{2, 1, 2, 17, 17, 16, true, false};
+      bool held = false;
+      SwitcherFrame switcherFrame() const override { return state; }
+      void switcherOperation(bool, bool) override {}
+      void cancelSwitcherTake(bool) override {}
+      void holdSwitcherPlayback() override { held = true; }
+      void resumeSwitcherPlayback() override { held = false; }
+    } display;
+    auto *actualPlayout = controller.playout_;
+    controller.playout_ = &display;
+    settings.timingProfiles["atem"].waitForFrame = true;
+    settings.timingProfiles["atem"].switchFrames = 3;
+    controller.applySettings(settings);
     controller.handleProgramOnAirChanged(true);
+    controller.checkFrame();
+    expect(display.held && controller.waitingForOutput_ && !controller.delayedSwitch_.isActive(),
+           "previous presentation cannot release the current take");
+    display.state.presented = 17;
+    controller.checkFrame();
+    expect(display.held && controller.delayedSwitch_.isActive(), "outgoing frame delay follows presentation");
+    flush();
+    expect(!display.held && commandSequence.load() == 1, "one switch request releases playback");
+    controller.playout_ = actualPlayout;
     controller.handleProgramFtbChanged(true);
     flush();
     expect(commandSequence.load() == 2 && !commandOrderFailed.load(),
@@ -315,3 +393,9 @@ bool runSwitcherControlRegression(ProgramPlayoutController *program) {
   const bool trialOk = runRolandSwitcherTrialRegression();
   return vrOk && trialOk && controllerOk;
 }
+
+std::function<void(int)> connectTimingFixture(vtrpon::SwitcherController &controller,
+                                             vtrpon::RolandSwitcherModel device, bool usbMidi, int source) {
+  return vtrpon::SwitcherControlTest::attach(controller, device, usbMidi, source);
+}
+int timingFixtureCommands() { return vtrpon::commandSequence.load(); }

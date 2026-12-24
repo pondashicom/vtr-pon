@@ -1,5 +1,12 @@
 #include "playout_test_platform.h"
+#include "switcher_control.h"
+#include "atem_addon_switcher.h"
 #include "program_playout_controller.h"
+#include "video_aspect_test_utils.h"
+#include "media_thumbnailer.h"
+#include "gpu_configuration.h"
+#include "mac_video_decoder_compat.h"
+#include <QScopeGuard>
 #include "async_shutdown_test_utils.h"
 #include "cue_recovery_test.h"
 #include <cstdlib>
@@ -35,6 +42,7 @@
 #include <QMouseEvent>
 #include <QToolButton>
 #include <QFile>
+#include <QLibrary>
 #include <QDir>
 #include <gst/gst.h>
 #ifdef _WIN32
@@ -45,11 +53,16 @@
 #include <iostream>
 #include <atomic>
 #include <cmath>
+#include <future>
 #include <memory>
 #include <set>
 
+std::function<void(int)> connectTimingFixture(vtrpon::SwitcherController &controller,
+                                             vtrpon::RolandSwitcherModel device, bool usbMidi, int source);
+int timingFixtureCommands();
 bool runSwitcherControlRegression(ProgramPlayoutController *program);
 bool runControllerShortcutsRegression();
+bool runEditSelectionRegression(const QString &video, int items, int selections, bool standby);
 bool runDocumentImportQueueRegression(ProgramPlayoutController *program);
 
 namespace {
@@ -103,11 +116,11 @@ bool substituteProgramSink() {
   return gst_element_register(nullptr, PlayoutTestPlatform::audioSink, GST_RANK_NONE, type);
 }
 
-bool createVideo(const QString &path, bool audio = false, bool av = false) {
+bool createVideo(const QString &path, bool audio = false, bool av = false, int pattern = 0) {
   GError *error = nullptr;
   GstElement *pipeline = gst_parse_launch(
       av ? "avimux name=mux ! filesink name=output "
-      "videotestsrc num-buffers=300 ! video/x-raw,width=160,height=90,framerate=30/1 ! jpegenc ! queue ! mux. "
+      "videotestsrc name=video num-buffers=300 ! video/x-raw,width=160,height=90,framerate=30/1 ! jpegenc ! queue ! mux. "
       "audiotestsrc num-buffers=469 ! audio/x-raw,rate=48000,channels=2,format=S16LE ! queue ! mux." :
       audio ? "audiotestsrc num-buffers=500 ! audioconvert ! wavenc ! filesink name=output" :
       "videotestsrc num-buffers=300 ! "
@@ -119,6 +132,12 @@ bool createVideo(const QString &path, bool audio = false, bool av = false) {
     return false;
   }
   GstElement *output = gst_bin_get_by_name(GST_BIN(pipeline), "output");
+  if (pattern) {
+    auto *source = gst_bin_get_by_name(GST_BIN(pipeline), "video");
+    if (!source) { gst_object_unref(output); gst_object_unref(pipeline); return false; }
+    g_object_set(source, "pattern", pattern, nullptr);
+    gst_object_unref(source);
+  }
   g_object_set(output, "location", path.toUtf8().constData(), nullptr);
   gst_object_unref(output);
   GstBus *bus = gst_element_get_bus(pipeline);
@@ -202,10 +221,136 @@ bool uvcBoundedShutdownRegression() {
 }
 } // namespace
 
+// Check the actual decoder chosen with the normal Mac hardware preference.
+// Correct colors alone would not detect accidentally disabling all JPEG HW.
+static bool jpegDecoderSelection(const QString &path, bool rgb) {
+  vtrpon::configureVideoDecoders(0, false);
+  GError *error = nullptr;
+  auto *pipeline = gst_parse_launch("uridecodebin name=source ! fakesink sync=false", &error);
+  if (!pipeline || error) {
+    g_clear_error(&error);
+    if (pipeline) gst_object_unref(pipeline);
+    return false;
+  }
+  const auto cleanup = qScopeGuard([&] {
+    gst_element_set_state(pipeline, GST_STATE_NULL);
+    gst_object_unref(pipeline);
+  });
+  vtrpon::configureMacVideoDecoderCompatibility(pipeline);
+  auto *source = gst_bin_get_by_name(GST_BIN(pipeline), "source");
+  const auto uri = QUrl::fromLocalFile(path).toEncoded();
+  g_object_set(source, "uri", uri.constData(), nullptr);
+  gst_object_unref(source);
+  if (gst_element_set_state(pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE ||
+      gst_element_get_state(pipeline, nullptr, nullptr, 3 * GST_SECOND) != GST_STATE_CHANGE_SUCCESS)
+    return false;
+  auto *elements = gst_bin_iterate_recurse(GST_BIN(pipeline));
+  GValue current = G_VALUE_INIT;
+  QStringList decoders;
+  while (gst_iterator_next(elements, &current) == GST_ITERATOR_OK) {
+    auto *factory = gst_element_get_factory(GST_ELEMENT(g_value_get_object(&current)));
+    if (factory && gst_element_factory_list_is_type(factory, GST_ELEMENT_FACTORY_TYPE_DECODER))
+      decoders.append(QString::fromUtf8(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory))));
+    g_value_reset(&current);
+  }
+  if (G_VALUE_TYPE(&current)) g_value_unset(&current);
+  gst_iterator_free(elements);
+  qInfo() << "JPEG_DECODER" << path << decoders;
+  return rgb ? decoders.contains("jpegdec") && !decoders.contains("vtdec_hw") && !decoders.contains("vtdec")
+             : decoders.contains("vtdec_hw");
+}
+
 // Access only to stop the periodic timer and place edits at deterministic
 // preroll/Ready/TAKE boundaries. All media preparation uses the real player.
 class ProgramPlayoutTransitionTest {
 public:
+  bool jpegColor(const QString &path, PlaylistMediaType type) {
+    CHECK(start(path, PlaylistEndMode::Pause, type), "JPEG source prepares through the production player");
+    CHECK(await([&] {
+      auto capture = controller_.captureStillFrame();
+      return capture && aspectTest::matches(capture(), VideoAspectMode::Fit);
+    }), "JPEG red and green pixels survive decoding and Metal composition");
+    return true;
+  }
+
+  bool videoAspect(const QString &path, PlaylistMediaType type) {
+    CHECK(start(path, PlaylistEndMode::Pause, type), "aspect fixture starts paused");
+    controller_.setBackgroundColor(Qt::blue);
+    const auto picture = [&](auto matches) {
+      QImage last;
+      const bool matched = await([&] {
+        auto capture = controller_.captureStillFrame();
+        if (!capture) return false;
+        auto image = std::async(std::launch::async, capture);
+        return await([&] {
+          return image.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready;
+        }) && matches(last = image.get());
+      });
+      if (!matched && !last.isNull()) {
+        const auto directory = qEnvironmentVariable("VTRPON_TEST_CAPTURE_DIR");
+        if (!directory.isEmpty()) last.save(directory + "/on-air-framing-mismatch.png");
+        qWarning() << "ON AIR framing mismatch" << last.size()
+                   << last.pixelColor(0, last.height()/2)
+                   << last.pixelColor(last.width()/2, last.height()/25)
+                   << last.pixelColor(last.width()/2, last.height()/2);
+      }
+      return matched;
+    };
+    const auto shows = [&](VideoAspectMode mode) {
+      return picture([mode](const QImage &image) { return aspectTest::matches(image, mode); });
+    };
+    CHECK(shows(VideoAspectMode::Fit), "initial ON AIR framing fits the entire image");
+    auto *list = playlist_.findChild<QListWidget *>();
+    CHECK(list, "normal playlist selection is available");
+    auto previous = VideoAspectMode::Fit;
+    for (int i = 1; i < 3; ++i) {
+      const auto mode = i == 1 ? VideoAspectMode::Fill : VideoAspectMode::Stretch;
+      list->setCurrentRow(model_.indexOf(ids_[i]));
+      const auto prepared = [&](VideoAspectMode expected) {
+        return await([&] {
+          return ready() && controller_.cue_ && controller_.cue_->itemId == ids_[i] &&
+                 controller_.cue_->framing.aspectMode == expected;
+        });
+      };
+      CHECK(prepared(VideoAspectMode::Fit), "standby starts in Fit");
+      auto settings = model_.itemState(ids_[i])->settings;
+      settings.framing.aspectMode = mode;
+      CHECK(model_.updateItemSettings(ids_[i], settings) && prepared(mode),
+            "changing standby framing replaces the prepared picture");
+      CHECK(shows(previous), "standby edits leave ON AIR unchanged");
+      CHECK(controller_.takeCueOnAir(*model_.itemState(ids_[i]), false, 1000) &&
+            shows(mode), "the next take uses the selected framing");
+      settings.framing.aspectMode = VideoAspectMode::Fit;
+      CHECK(model_.updateItemSettings(ids_[i], settings) && shows(mode),
+            "editing the active item does not reframe ON AIR");
+      previous = mode;
+    }
+    list->setCurrentRow(model_.indexOf(ids_[0]));
+    CHECK(await([&] { return ready() && controller_.cue_ && controller_.cue_->itemId == ids_[0]; }),
+          "standby prepared before display adjustment");
+    auto settings = model_.itemState(ids_[0])->settings;
+    settings.framing.aspectMode = VideoAspectMode::Stretch;
+    CHECK(model_.updateItemSettings(ids_[0], settings) && await([&] {
+      return ready() && controller_.cue_ && controller_.cue_->framing == settings.framing;
+    }), "standby without adjustments uses the requested aspect");
+    settings.framing = aspectTest::adjusted;
+    CHECK(model_.updateItemSettings(ids_[0], settings) && await([&] {
+      return ready() && controller_.cue_ && controller_.cue_->framing == aspectTest::adjusted;
+    }), "standby key includes zoom, position and crop");
+    CHECK(shows(previous), "editing a different picture leaves ON AIR unchanged");
+    CHECK(controller_.takeCueOnAir(*model_.itemState(ids_[0]), false, 1000) &&
+          picture(aspectTest::matchesAdjusted), "ON AIR applies the same mask and offsets as EDIT");
+    CHECK(picture([](const QImage &image) {
+      if (image.isNull()) return false;
+      const auto corner = image.pixelColor(0, 0);
+      return corner.blue() > 200 && corner.green() < 50 && corner.red() < 50;
+    }), "masked NV12/BGRA margins reveal the ON AIR background");
+    settings.framing = {};
+    CHECK(model_.updateItemSettings(ids_[0], settings) && picture(aspectTest::matchesAdjusted),
+          "resetting the active item does not change its on-air frame");
+    return true;
+  }
+
   bool documentImports() {
     std::atomic_bool conversionCanceled = false;
     controller_.powerPointConversionInProgress_ = true;
@@ -566,30 +711,42 @@ public:
     return true;
   }
 
-  bool audioOutputFailureMessage(const QString &path, bool hasAudio = false) {
-    auto audibleBuffers = std::make_shared<std::atomic_uint>(0);
+  struct SinkCounts {
+    std::atomic_uint total = 0;
+    std::atomic_uint audible = 0;
+  };
+
+  static bool monitorTestSink(const std::shared_ptr<SinkCounts> &counts) {
     auto *initialSink = GST_ELEMENT(g_weak_ref_get(&programTestSink));
-    CHECK(initialSink != nullptr, "audio sink exists before recovery");
+    if (!initialSink) return false;
     auto *audioPad = gst_element_get_static_pad(initialSink, "sink");
     gst_pad_add_probe(audioPad, GST_PAD_PROBE_TYPE_BUFFER,
         [](GstPad *, GstPadProbeInfo *info, gpointer data) {
+          auto &counts = **static_cast<std::shared_ptr<SinkCounts> *>(data);
           GstMapInfo map{};
           if (gst_buffer_map(GST_PAD_PROBE_INFO_BUFFER(info), &map, GST_MAP_READ)) {
+            ++counts.total;
             const auto *samples = reinterpret_cast<const float *>(map.data);
             for (gsize index = 0; index < map.size / sizeof(float); ++index) {
               if (std::abs(samples[index]) > 0.001F) {
-                ++**static_cast<std::shared_ptr<std::atomic_uint> *>(data);
+                ++counts.audible;
                 break;
               }
             }
             gst_buffer_unmap(GST_PAD_PROBE_INFO_BUFFER(info), &map);
           }
           return GST_PAD_PROBE_OK;
-        }, new std::shared_ptr<std::atomic_uint>(audibleBuffers), [](gpointer data) {
-          delete static_cast<std::shared_ptr<std::atomic_uint> *>(data);
+        }, new std::shared_ptr<SinkCounts>(counts), [](gpointer data) {
+          delete static_cast<std::shared_ptr<SinkCounts> *>(data);
         });
     gst_object_unref(audioPad);
     gst_object_unref(initialSink);
+    return true;
+  }
+
+  bool audioOutputFailureMessage(const QString &path, bool hasAudio = false) {
+    auto audibleBuffers = std::make_shared<SinkCounts>();
+    CHECK(monitorTestSink(audibleBuffers), "audio sink exists before recovery");
     PlaylistItemRegistration item;
     item.filePath = path;
     item.mediaType = PlaylistMediaType::Video;
@@ -613,7 +770,7 @@ public:
         QStringLiteral("settings.output.applied"); }), "valid audio output recovers");
     CHECK(model_.onAirItemId() == ids[0] && controller_.programIsPlaying(),
           "audio output recovers while video remains ON AIR");
-    CHECK(!hasAudio || await([&] { return audibleBuffers->load() >= 3; }),
+    CHECK(!hasAudio || await([&] { return audibleBuffers->audible.load() >= 3; }),
           "recovered output actually receives non-silent PCM");
     int audioFaults = 0;
     QObject faultObserver;
@@ -641,11 +798,11 @@ public:
     gst_object_unref(blockedPad);
     CHECK(advancedWhileBlocked && controller_.programIsPlaying(),
           "media keeps advancing beyond the audio queue limit while the failed consumer is blocked");
-    const auto audibleBeforeRecovery = audibleBuffers->load();
+    const auto audibleBeforeRecovery = audibleBuffers->audible.load();
     controller_.requestProgramOutputDevice({});
     CHECK(await([&] { return controller_.programOutputDeviceStatusKey() ==
         QStringLiteral("settings.output.applied"); }), "runtime audio failure can recover during ON AIR");
-    CHECK(!hasAudio || await([&] { return audibleBuffers->load() >= audibleBeforeRecovery + 3; }),
+    CHECK(!hasAudio || await([&] { return audibleBuffers->audible.load() >= audibleBeforeRecovery + 3; }),
           "audio PCM resumes after a stalled output restarts");
     DualDeckPlayer::TakeCueFailure failure = DualDeckPlayer::TakeCueFailure::AudioOutputUnavailable;
     CHECK(!controller_.player_.takeCue(false, 1.0F, &failure) &&
@@ -1204,6 +1361,133 @@ public:
           !view.operatorTimerPresentation().value("running").toBool() && operable(),
           "timer reset works while OFF AIR");
     std::cout << "PASS: timer independent of ON AIR, OFF AIR and item transitions\n";
+    return true;
+  }
+
+  bool inputTimingRegression(const QString &aPath, const QString &bPath,
+                             vtrpon::RolandSwitcherModel device, bool usbMidi, bool autoSelect) {
+    const auto &profile = vtrpon::rolandSwitcherProfile(device);
+    const int source = device == vtrpon::RolandSwitcherModel::Vr6Hd ? 5 : 1;
+    std::cout << "Switcher input: " << profile.name << " / "
+              << vtrpon::rolandTransportName(usbMidi ? vtrpon::RolandTransport::Midi : profile.transport).toStdString()
+              << " autoSelect=" << autoSelect << std::endl;
+    return checkInputPlayback(aPath, bPath, source, autoSelect, [&](vtrpon::SwitcherController &link) {
+      return connectTimingFixture(link, device, usbMidi, source);
+    }, [] { return timingFixtureCommands() == 0; });
+  }
+
+  template <typename Attach, typename NoWrites>
+  bool checkInputPlayback(const QString &aPath, const QString &bPath, int source, bool autoSelect,
+                          Attach attach, NoWrites noWrites) {
+    CHECK(controller_.isAvailable() && await([&] {
+      return controller_.player_.programOutputDeviceStatusKey() == QStringLiteral("settings.output.applied");
+    }, 15000), "test audio ready");
+    controller_.setBackgroundColor(Qt::black);
+    controller_.busTimer_.start(100);
+    controller_.setAutoSelectNextItemAfterOnAir(autoSelect);
+    int takes = 0;
+    using Action = ControllerOperations::Action;
+    operations_.bind(Action::TakeSelectedOnAir, &operations_, [&] {
+      ++takes;
+      controller_.takeSelectedPlaylistItemOnAir();
+    });
+    operations_.bindMember(Action::OffAir, &controller_, &ProgramPlayoutController::clearOnAir);
+    vtrpon::SwitcherController link(&controller_);
+    link.setOperations(&operations_);
+    const auto send = attach(link);
+    auto counts = std::make_shared<SinkCounts>();
+    CHECK(monitorTestSink(counts), "observing audio buffers at fake output");
+    CHECK(await([&] { return link.switcherReady(); }), "test switcher connected");
+    PlaylistItemRegistration a;
+    a.filePath = aPath;
+    a.mediaType = PlaylistMediaType::Video;
+    a.settings.outPointMs = 900;
+    a.settings.startMode = PlaylistStartMode::Play;
+    a.settings.endMode = PlaylistEndMode::Pause;
+    auto b = a;
+    b.filePath = bPath;
+    b.settings.outPointMs.reset();
+    ids_ = model_.addItems({a, b});
+    CHECK(ids_.size() == 2, "two AV clips added");
+    for (auto *list : playlist_.findChildren<QListWidget *>())
+      if (list->count() == 2) list->setCurrentRow(0);
+    controller_.scheduleSelectedItemCue();
+    CHECK(await([&] { return ready() && controller_.cue_ && controller_.cue_->itemId == ids_[0]; }), "A ready");
+    CHECK(takes == 0 && !model_.onAirItemId(), "initial switcher input did not start playback");
+    const auto sample = [&]() -> QColor {
+      auto capture = controller_.captureStillFrame();
+      if (!capture) return {};
+      auto future = std::async(std::launch::async, capture);
+      if (!await([&] { return future.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready; }))
+        return {};
+      const QImage image = future.get();
+      return image.isNull() ? QColor{} : image.pixelColor(image.width()/2, image.height()/2);
+    };
+    QElapsedTimer elapsed;
+    elapsed.start();
+    send(source);
+    CHECK(takes == 0 && await([&] { return takes == 1 && controller_.programIsPlaying(); }) &&
+          elapsed.elapsed() >= 95, "incoming take delayed three frames");
+    CHECK(await([&] { return sample().red() > 180; }), "A red on air");
+    CHECK(await([&] { return !controller_.programIsPlaying(); }) && model_.onAirItemId() == ids_[0] &&
+          sample().red() > 180, "A final red frame held at OUT before switching away");
+    CHECK(counts->audible.load() >= 3, "A supplied audio before holding at OUT");
+    if (autoSelect) {
+      CHECK(await([&] {
+        return ready() && model_.cueItemId() == ids_[1] && model_.cueState() == PlaylistCueState::Ready;
+      }), "auto-selected B is already prepared while A holds its last frame");
+      CHECK(sample().red() > 180, "preparing B does not replace A before the switch");
+    }
+    const auto heldRevision = controller_.player_.deckRevision();
+    const int heldDeck = controller_.player_.currentDeckIndex();
+    send(autoSelect ? 2 : 0);
+    // ATEM delivers the change asynchronously from its worker or polling timer.
+    CHECK(await([&] { return !model_.onAirItemId(); }), "leaving the selected input goes off air");
+    if (autoSelect) {
+      CHECK(ready() && model_.cueItemId() == ids_[1] && model_.cueState() == PlaylistCueState::Ready,
+            "leaving retains the ready B deck without reopening it");
+    }
+    CHECK(await([&] {
+      return ready() && controller_.cue_ && controller_.cue_->itemId == ids_[1];
+    }), "leaving prepares B");
+    CHECK(await([&] { return sample().blue() > 180; }), "B blue before returning to the input");
+    if (autoSelect) {
+      CHECK(controller_.player_.showSilentStandby(true) &&
+            controller_.player_.deckRevision() == heldRevision + 1,
+            "the compositor switches from A to silent B in one layer update");
+    }
+    const auto audibleBefore = counts->audible.load();
+    const auto totalBefore = counts->total.load();
+    (void)await([] { return false; }, 300);
+    CHECK(!controller_.programIsPlaying() && !model_.onAirItemId() && takes == 1 &&
+          sample().blue() > 180, "B held silently with no take");
+    CHECK(counts->total.load() >= totalBefore + 10 && counts->audible.load() == audibleBefore,
+          "output continues with silent buffers during standby");
+    std::cout << "Silent standby buffers: " << counts->total.load() - totalBefore << '\n';
+    send(source);
+    CHECK(await([&] { return takes == 2 && model_.onAirItemId() == ids_[1] &&
+                            controller_.programIsPlaying(); }), "B runs when input returns");
+    CHECK(await([&] { return counts->audible.load() >= audibleBefore + 3; }), "B audio starts on return");
+    CHECK(sample().blue() > 180 && noWrites(), "B is on air without outbound echo");
+    if (autoSelect) {
+      CHECK(controller_.player_.currentDeckIndex() == 1 - heldDeck &&
+            controller_.player_.deckRevision() == heldRevision + 2,
+            "return takes the prepared deck directly without an intermediate layer change");
+    }
+    controller_.clearOnAir();
+    CHECK(await([&] { const auto c = sample(); return c.isValid() && c.blue() < 30 && c.red() < 30; }),
+          "manual OFF AIR remains blank");
+    if (!autoSelect) {
+      CHECK(await([&] { return ready(); }), "B prepared for manual take");
+      controller_.takeSelectedPlaylistItemOnAir();
+      CHECK(controller_.switcherHeld_ && !controller_.programIsPlaying(), "outgoing take holds first frame");
+      CHECK(await([&] { return !controller_.switcherHeld_ && controller_.programIsPlaying(); }, 3000),
+            "headless timeout releases local playback");
+      CHECK(noWrites(), "no late external cut without display confirmation");
+      controller_.clearOnAir();
+    }
+    link.requestShutdown();
+    CHECK(await([&] { return link.isShutdownComplete(); }), "switcher worker shutdown");
     return true;
   }
 
@@ -2032,6 +2316,52 @@ private:
   QList<quint64> ids_;
 };
 
+// Drive the production ATEM adapter through a process-local test add-on.
+// The initial input is a baseline. Only subsequent changes may trigger takes.
+static bool runAtemTiming(const QString &a, const QString &b, const QString &directory,
+                          const QString &fixture, const QString &variant) {
+  qputenv("VTRPON_SWITCHER_ADDON_DIR", directory.toUtf8());
+  const auto path = vtrpon::AtemAddonSwitcher::addonFilePath();
+  CHECK(QFile::copy(fixture, path), "install isolated ATEM fixture");
+  QLibrary control(path);
+  CHECK(control.load(), "load ATEM fixture controls");
+  vtrpon::SwitcherControlSettings settings;
+  settings.atemEnabled = true;
+  settings.atemSourceNumber = 5;
+  settings.atemTakeOnAirWhenProgramSelected = settings.atemTakeProgramWhenOnAir = true;
+  const bool lan = variant == "lan";
+  CHECK(variant == "event" || variant == "poll" || lan, "known ATEM fixture");
+  const char *ip = lan ? "192.168.10.240" : "";
+  if (lan) settings.atemConnection = {"lan", QString::fromLatin1(ip)};
+  const auto set = reinterpret_cast<void (*)(int, int)>(control.resolve("fixtureSet"));
+  const auto get = reinterpret_cast<int (*)(int)>(control.resolve("fixtureGet"));
+  const auto address = reinterpret_cast<int (*)(const char *, const char *)>(control.resolve("fixtureAddress"));
+  CHECK(set && get && address && address(ip, ""), "ATEM fixture controls");
+  set(11, 1); // Require add-on calls to stay on the switcher worker.
+  const auto send = [set](int input) { set(1, input); };
+  const auto notifications = [get] { return get(15); };
+  const auto noWrites = [get](int opens) { return get(7) == opens && !get(9) && !get(12); };
+  const bool expectEvents = variant != "poll";
+  settings.timingProfiles[settings.timingKey()] = {expectEvents ? 1 : 0, true, true, 3, 2, 30000};
+  int opens = 0;
+  for (const bool autoSelect : {false, true}) {
+    std::cout << "ATEM " << variant.toStdString() << " autoSelect=" << autoSelect << std::endl;
+    send(1);
+    ++opens;
+    const auto attach = [&](vtrpon::SwitcherController &link) {
+      link.applySettings(settings);
+      return send;
+    };
+    CHECK(ProgramPlayoutTransitionTest(false).checkInputPlayback(
+              a, b, settings.atemSourceNumber, autoSelect, attach, [&] { return noWrites(opens); }),
+          "ATEM input-driven playback");
+    CHECK(notifications() == (expectEvents ? 3 * opens : 0), "ATEM notification or polling path");
+    CHECK(get(13) == (lan ? opens : 0) && address(ip, ip), "ATEM opened the selected target");
+    CHECK(noWrites(opens), "ATEM closed without echoing any input or fade commands");
+  }
+  return true;
+}
+
 int main(int argc, char **argv) {
   QApplication app(argc, argv);
   QTemporaryDir directory;
@@ -2042,6 +2372,70 @@ int main(int argc, char **argv) {
   QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.path());
   QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, directory.filePath("system-settings"));
   app.setProperty("vtrpon.settingsFile", directory.filePath("controller.ini"));
+  if (app.arguments().contains(QStringLiteral("--edit-selection-only"))) {
+    gst_init(nullptr, nullptr);
+    if (!require(substituteProgramSink(), "test audio sink registered")) return 1;
+    const auto video = directory.filePath(QStringLiteral("edit.avi"));
+    const int items = app.arguments().value(2, QStringLiteral("20")).toInt();
+    const int selections = app.arguments().value(3, QStringLiteral("40")).toInt();
+    return createVideo(video) && runEditSelectionRegression(
+        video, items, selections, app.arguments().contains("--standby")) ? 0 : 1;
+  }
+  if (app.arguments().contains(QStringLiteral("--jpeg-color-only"))) {
+    gst_init(nullptr, nullptr);
+    if (!require(substituteProgramSink(), "test audio sink registered")) return 1;
+    const auto source = directory.filePath("jpeg-pattern.png");
+    if (!require(aspectTest::pattern(640, 480).save(source), "JPEG color source")) return 1;
+    for (const auto *format : {"RGB", "I420"}) {
+      for (bool video : {false, true}) {
+        const auto path = directory.filePath(QString("pattern-%1.%2").arg(format, video ? "avi" : "jpg"));
+        if (!require(aspectTest::makeJpegMedia(source, path, video, format), "RGB/YCbCr JPEG fixture")) return 1;
+        if (!require(jpegDecoderSelection(path, QByteArray(format) == "RGB"),
+                     "only RGB JPEG bypasses VideoToolbox; YCbCr keeps hardware decoding")) return 1;
+        const auto type = video ? PlaylistMediaType::Video : PlaylistMediaType::StillImage;
+        const auto thumbnail = generateMediaThumbnail(path, type, {}, QSize(192, 108));
+        if (!require(thumbnail.succeeded && aspectTest::matches(thumbnail.image, VideoAspectMode::Fit),
+                     "JPEG color in the normal thumbnail path")) return 1;
+        for (bool dsk : {false, true}) {
+          std::cout << "JPEG color " << format << " video=" << video << " dsk=" << dsk << std::endl;
+          if (!ProgramPlayoutTransitionTest(dsk).jpegColor(path, type)) return 1;
+        }
+      }
+    }
+    return 0;
+  }
+  if (app.arguments().contains(QStringLiteral("--video-aspect-only"))) {
+    gst_init(nullptr, nullptr);
+    if (!require(substituteProgramSink(), "test audio sink registered")) return 1;
+    const auto portrait = directory.filePath(QStringLiteral("portrait.png"));
+    const auto standard = directory.filePath(QStringLiteral("standard.png"));
+    const auto video = directory.filePath(QStringLiteral("standard.avi"));
+    if (!require(aspectTest::pattern(360, 640).save(portrait) &&
+                 aspectTest::pattern(640, 480).save(standard) &&
+                 aspectTest::makeClip(standard, video), "generated aspect fixtures")) return 1;
+    if (!ProgramPlayoutTransitionTest(false).videoAspect(portrait, PlaylistMediaType::StillImage))
+      return 1;
+    return ProgramPlayoutTransitionTest(false).videoAspect(video, PlaylistMediaType::Video) ? 0 : 1;
+  }
+  const bool atemTiming = app.arguments().size() == 4 && app.arguments().at(1) == "--atem-timing";
+  if (atemTiming || app.arguments().contains(QStringLiteral("--switcher-timing-only"))) {
+    gst_init(nullptr, nullptr);
+    qputenv("VTRPON_SWITCHER_SETTINGS_FILE", directory.filePath("switcher.ini").toUtf8());
+    const auto a = directory.filePath("red.avi"), b = directory.filePath("blue.avi");
+    if (!require(substituteProgramSink() && createVideo(a, false, true, 4) &&
+                 createVideo(b, false, true, 6), "generated AV clips and silent sink")) return 1;
+    if (atemTiming)
+      return runAtemTiming(a, b, directory.path(), app.arguments().at(2), app.arguments().at(3)) ? 0 : 1;
+    if (!ProgramPlayoutTransitionTest(false).inputTimingRegression(
+            a, b, vtrpon::RolandSwitcherModel::Vr6Hd, true, false)) return 1;
+    for (const auto &profile : vtrpon::rolandSwitcherProfiles()) {
+      if (!profile.receive || !vtrpon::rolandSwitcherSupported(profile.model)) continue;
+      if (!ProgramPlayoutTransitionTest(false).inputTimingRegression(a, b, profile.model, false, true)) return 1;
+      if (vtrpon::rolandHasUsbMidiChoice(profile.model) &&
+          !ProgramPlayoutTransitionTest(false).inputTimingRegression(a, b, profile.model, true, true)) return 1;
+    }
+    return 0;
+  }
   if (app.arguments().contains(QStringLiteral("--switcher-only"))) {
     gst_init(nullptr, nullptr);
     if (!require(substituteProgramSink(), "test audio sink registered")) return 1;

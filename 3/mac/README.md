@@ -24,6 +24,21 @@ email, with the JSON attached manually on Mac.
 ATEM, NDI, and VST3 interfaces are implemented for separate Mac add-ons. Their source is in `addons/atem`, `addons/ndi`, and `addons/vst3`. Mac package generation is included in `scripts/macos`. Windows add-on packages
 cannot be installed as Mac packages.
 
+The current source adds ATEM LAN control. USB remains the default. For LAN,
+build the app and the ATEM add-on from the same revision. Older add-ons
+without IP reporting still work over USB. In ATEM settings, select LAN and
+enter the switcher's IPv4 address. The app disconnects if it cannot verify
+that address. To test the LAN path on hardware, unplug the USB cable first.
+
+With the Blackmagic ATEM Switchers SDK and runtime installed, run these
+commands from `3/mac`. The automated tests use simulated switchers.
+
+```sh
+bash scripts/macos/build.sh
+bash scripts/macos/build-atem.sh
+bash scripts/macos/test-switcher.sh
+```
+
 The application code is [MPL 2.0](LICENSE/MPL-2.0.txt). The Mac dependency
 [notices](LICENSE/macOS/README.html), [source information](LICENSE/macOS/THIRD-PARTY-SOURCES.md),
 [rebuild instructions](LICENSE/macOS/REBUILD.md), and

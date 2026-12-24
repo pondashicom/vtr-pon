@@ -58,6 +58,7 @@ bool validItemSettings(const PlaylistItemSettings &settings) {
   return std::all_of(settings.nominalEqTenthsDb.begin(), settings.nominalEqTenthsDb.end(),
                      [](int gain) { return gain >= -vtrpon::kEqMaximumTenthsDb && gain <= vtrpon::kEqMaximumTenthsDb; }) &&
          settings.nominalAudioDelayFrames >= 0 && settings.nominalAudioDelayFrames <= 6 &&
+         settings.framing.valid() &&
          settings.inPointMs >= 0 &&
          (!settings.outPointMs ||
           *settings.outPointMs > settings.inPointMs) &&
@@ -249,7 +250,9 @@ PlaylistModel::addItems(const QList<PlaylistItemRegistration> &items) {
     const QFileInfo fileInfo(item.filePath);
     if (nextItemId_ == (std::numeric_limits<quint64>::max)() ||
         !validRegistrationSource(item, fileInfo) ||
-        !validItemSettings(item.settings) || !validItemColor(item.color) ||
+        !validItemSettings(item.settings) ||
+        (item.settings.framing != VideoFraming{} &&
+         !supportsVideoAspect(item.sourceType, item.mediaType)) || !validItemColor(item.color) ||
         !validMediaType(item.mediaType) ||
         !validPowerPointMode(item.powerPointMode, item.sourceType,
                              item.mediaType) ||
@@ -320,7 +323,9 @@ QList<quint64> PlaylistModel::addItemsAtomically(
   for (const PlaylistItemRegistration &item : items) {
     const QFileInfo fileInfo(item.filePath);
     if (!validRegistrationSource(item, fileInfo) ||
-        !validItemSettings(item.settings) || !validItemColor(item.color) ||
+        !validItemSettings(item.settings) ||
+        (item.settings.framing != VideoFraming{} &&
+         !supportsVideoAspect(item.sourceType, item.mediaType)) || !validItemColor(item.color) ||
         !validMediaType(item.mediaType) ||
         !validPowerPointMode(item.powerPointMode, item.sourceType,
                              item.mediaType) ||
@@ -420,6 +425,8 @@ QList<quint64> PlaylistModel::replaceItemAtomically(
     if (registration.conversionState ||
         !validRegistrationSource(registration, fileInfo) ||
         !validItemSettings(registration.settings) ||
+        (registration.settings.framing != VideoFraming{} &&
+         !supportsVideoAspect(registration.sourceType, registration.mediaType)) ||
         !validItemColor(registration.color) ||
         !validMediaType(registration.mediaType) ||
         !validPowerPointMode(registration.powerPointMode,
@@ -1229,6 +1236,8 @@ bool PlaylistModel::updateItemSettings(quint64 itemId,
   auto iterator = itemsById_.find(itemId);
   if (iterator == itemsById_.end() || itemConversionInProgress(itemId) ||
       itemSettingsLocked(itemId) ||
+      (settings.framing != VideoFraming{} &&
+       !supportsVideoAspect(iterator->sourceType, iterator->mediaType)) ||
       !itemSettingsWithinKnownDuration(itemId, settings)) {
     return false;
   }
@@ -1679,7 +1688,9 @@ bool PlaylistModel::canRestoreSnapshot(
                    .arg(item.id));
       return false;
     }
-    if (!validItemSettings(item.settings)) {
+    if (!validItemSettings(item.settings) ||
+        (item.settings.framing != VideoFraming{} &&
+         !supportsVideoAspect(item.sourceType, item.mediaType))) {
       setError(errorDetail,
                QStringLiteral("Item ID %1 contains invalid settings.")
                    .arg(item.id));

@@ -20,6 +20,18 @@
 extern "C" {
 #endif
 
+// Optional v1 extension, resolved independently of the unchanged ABI table.
+// close() detaches the listener synchronously. The callback only posts work.
+typedef void (VTRPON_SWITCHER_ADDON_CALL *VtrPonInputWake)(void *context);
+typedef int (VTRPON_SWITCHER_ADDON_CALL *VtrPonWatchInputFn)(
+    void *instance, VtrPonInputWake wake, void *context);
+
+// Optional export. Keep the v1 table unchanged for existing USB hosts.
+typedef int (VTRPON_SWITCHER_ADDON_CALL *VtrPonGetIpFn)(
+    void *instance, char *ip, uint32_t capacity);
+VTRPON_SWITCHER_ADDON_EXPORT int VTRPON_SWITCHER_ADDON_CALL
+vtrpon_switcher_get_ip_v1(void *instance, char *ip, uint32_t capacity);
+
 typedef struct VtrPonSwitcherAddonApiV1 {
   uint32_t abiVersion;
   uint32_t structSize;

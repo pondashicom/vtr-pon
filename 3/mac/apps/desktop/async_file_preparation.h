@@ -1,5 +1,7 @@
 #pragma once
 
+#include "mac_video_decoder_compat.h"
+
 #include <QDeadlineTimer>
 #include <QFileInfo>
 #include <QMimeDatabase>
@@ -132,6 +134,7 @@ private:
             if (filter) gst_object_unref(filter);
             if (result.stillImage) { request.inMs = 0; request.outMs = -1; }
         }
+        vtrpon::configureMacVideoDecoderCompatibility(pipeline);
         const auto uri = QUrl::fromLocalFile(request.path).toEncoded();
         g_object_set(pipeline, "uri", uri.constData(), nullptr);
         if (gst_element_set_state(pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE) {

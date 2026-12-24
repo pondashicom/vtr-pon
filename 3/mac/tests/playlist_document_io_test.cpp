@@ -113,6 +113,95 @@ int main(int argc, char *argv[]) {
     CHECK(restored->activePlaylistNumber == 3);
   }
 
+  {
+    // Per-item aspect mode: Fit is omitted, others round-trip, unknown fails.
+    const QString aspectPath = temporaryDirectory.filePath(QStringLiteral("aspect.mov"));
+    CHECK(createFile(aspectPath));
+    PlaylistModel aspectModel;
+    PlaylistItemRegistration fitItem;
+    fitItem.filePath = aspectPath;
+    fitItem.mediaType = PlaylistMediaType::Video;
+    PlaylistItemRegistration fillItem = fitItem;
+    fillItem.settings.framing.aspectMode = VideoAspectMode::Fill;
+    fillItem.settings.framing.cropEnabled = false;
+    fillItem.settings.framing.zoomPercent = 125;
+    fillItem.settings.framing.xBasisPoints = -23;
+    fillItem.settings.framing.yBasisPoints = 140;
+    fillItem.settings.framing.cropPermille = {15, 20, 320, 75};
+    PlaylistItemRegistration stretchItem = fitItem;
+    stretchItem.mediaType = PlaylistMediaType::StillImage;
+    stretchItem.settings.framing.aspectMode = VideoAspectMode::Stretch;
+    CHECK(aspectModel.addItems({fitItem, fillItem, stretchItem}).size() == 3);
+    const QByteArray json = PlaylistDocumentIo::toJson(aspectModel.snapshot());
+    const auto document = QJsonDocument::fromJson(json);
+    CHECK(document.isObject());
+    const auto lists = document.object().value(QStringLiteral("playlists")).toArray();
+    CHECK(!lists.isEmpty());
+    const auto items = lists.first().toObject().value(QStringLiteral("items")).toArray();
+    CHECK(items.size() == 3);
+    const auto aspectValue = [&](int index) {
+      return items.at(index).toObject().value(QStringLiteral("settings")).toObject()
+          .value(QStringLiteral("aspectMode"));
+    };
+    const auto defaults = items.first().toObject().value(QStringLiteral("settings")).toObject();
+    CHECK(!defaults.contains(QStringLiteral("zoomPercent")));
+    CHECK(!defaults.contains(QStringLiteral("xBasisPoints")));
+    CHECK(!defaults.contains(QStringLiteral("cropLeftPermille")));
+    CHECK(aspectValue(0).isUndefined());
+    CHECK(aspectValue(1).toString() == QStringLiteral("fill"));
+    CHECK(aspectValue(2).toString() == QStringLiteral("stretch"));
+    const auto restored = PlaylistDocumentIo::fromJson(json);
+    CHECK(restored && restored->items.size() == 3);
+    CHECK(restored->items.at(0).settings.framing.aspectMode == VideoAspectMode::Fit);
+    CHECK(restored->items.at(1).settings.framing.aspectMode == VideoAspectMode::Fill);
+    CHECK(restored->items.at(2).settings.framing.aspectMode == VideoAspectMode::Stretch);
+    CHECK(restored->items.at(1).settings.framing == fillItem.settings.framing);
+    CHECK(restored->items.at(0).settings.framing == VideoFraming{});
+    const auto accepts = [&](const QString &key, QJsonValue bad) {
+      auto root = document.object();
+      auto playlists = lists;
+      auto playlist = playlists.first().toObject();
+      auto entries = items;
+      auto entry = entries.at(1).toObject();
+      auto values = entry.value(QStringLiteral("settings")).toObject();
+      values.insert(key, bad);
+      entry.insert(QStringLiteral("settings"), values);
+      entries[1] = entry;
+      playlist.insert(QStringLiteral("items"), entries);
+      playlists[0] = playlist;
+      root.insert(QStringLiteral("playlists"), playlists);
+      return PlaylistDocumentIo::fromJson(QJsonDocument(root).toJson()).has_value();
+    };
+    CHECK(!accepts(QStringLiteral("zoomPercent"), 0));
+    CHECK(!accepts(QStringLiteral("xBasisPoints"), -10001));
+    CHECK(!accepts(QStringLiteral("cropEnabled"), 2));
+    CHECK(!accepts(QStringLiteral("cropLeftPermille"), 990));
+    CHECK(!accepts(QStringLiteral("cropBottomPermille"), 0.5));
+    QByteArray invalid = json;
+    invalid.replace("\"fill\"", "\"zoom\"");
+    QString error;
+    CHECK(!PlaylistDocumentIo::fromJson(invalid, &error));
+    CHECK(error.contains(QStringLiteral("aspectMode")));
+
+    auto audio = fitItem;
+    audio.mediaType = PlaylistMediaType::Audio;
+    const auto ids = aspectModel.addItems({audio});
+    CHECK(ids.size() == 1);
+    CHECK(!aspectModel.updateItemSettings(ids.first(), fillItem.settings));
+    auto moved = fitItem.settings;
+    moved.framing.xBasisPoints = 1;
+    CHECK(!aspectModel.updateItemSettings(ids.first(), moved));
+    CHECK(!supportsVideoAspect(PlaylistSourceType::Uvc, PlaylistMediaType::Video));
+    CHECK(!supportsVideoAspect(PlaylistSourceType::Pdf, PlaylistMediaType::Pdf));
+    CHECK(!supportsVideoAspect(PlaylistSourceType::PowerPoint, PlaylistMediaType::Presentation));
+    QByteArray asAudio = json;
+    asAudio.replace("\"video\"", "\"audio\"");
+    const auto audioRestored = PlaylistDocumentIo::fromJson(asAudio);
+    CHECK(audioRestored && audioRestored->items.size() == 3);
+    CHECK(audioRestored->items.at(1).mediaType == PlaylistMediaType::Audio);
+    CHECK(audioRestored->items.at(1).settings.framing == VideoFraming{});
+  }
+
   const QString firstMediaPath =
       temporaryDirectory.filePath(QStringLiteral("first.mov"));
   const QString secondMediaPath =

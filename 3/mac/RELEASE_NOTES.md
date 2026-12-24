@@ -1,5 +1,18 @@
 # Mac release notes / Mac版リリースノート
 
+## 開発中 / Unreleased — 2026-12-24
+
+- 動画・静止画のエディット下段へ、拡大率10〜400％、アスペクト（収める／引き伸ばす／切り抜く）、位置・クロップ操作を追加しました。位置・サイズ・上下左右のクロップは独立したウインドウで調整でき、クロップの一時解除とリセットも使えます。
+- 表示設定はアイテムごとに保存します。エディットは変更を即時表示し、オンエアは次のスタンバイ・送出から反映します。送出中の映像を設定変更で切り替えることはありません。Windowsで保存した同じ設定も読み込めます。
+
+Video and still-image items now have 10–400% zoom, Fit/Stretch/Fill, and a
+modeless position, size and four-edge crop editor. Framing is saved per item,
+updates EDIT immediately, and applies on the next standby/take while retaining
+the current ON AIR picture. Playlists share these settings with Windows.
+
+この節は開発ソースの変更です。既存の配布DMGを更新したことを示しません。
+This section describes development sources, not an updated published DMG.
+
 ## VTR-PON 3.0.0-beta.2 — 2026-10-25
 
 Windows版とバージョン番号を揃えました。Mac版beta.1の機能を引き継ぎ、本体の表示・更新確認・配布ファイル名を `3.0.0-beta.2` に統一します。DMG・対応ソース・チェックサムを公式サイトへ配置し、取得した実ファイルのハッシュを照合しています。

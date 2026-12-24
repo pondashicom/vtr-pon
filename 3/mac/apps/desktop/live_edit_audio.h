@@ -39,7 +39,7 @@ public:
     }
     stop();
 #ifdef __APPLE__
-    std::erase_if(stops_, [](const auto &job) { return job->succeeded(); });
+    retireSuccessfulStops();
     if (!stops_.empty()) {
       if (detail) *detail = QStringLiteral("The previous EDIT audio input is still stopping or could not stop safely. Retry after it stops.");
       return false;
@@ -182,6 +182,8 @@ public:
     }
   }
   void processBus(QString *error) {
+    // An asynchronous stop can finish after stop() has released the bus.
+    retireSuccessfulStops();
     if (!bus_) return;
 #ifdef __APPLE__
     if (start_ && ((!start_->done() && startDeadline_.hasExpired()) ||
@@ -241,13 +243,17 @@ public:
       output_ = {};
     }
     if (error && !error->isEmpty()) stop();
-    stops_.erase(std::remove_if(stops_.begin(), stops_.end(),
-        [](const auto &job) { return job->done() && job->succeeded(); }), stops_.end());
   }
   EditPlayer::AudioLevel inputLevel() const { return input_; }
   EditPlayer::AudioLevel outputLevel() const { return output_; }
 
 private:
+  friend struct LiveEditAudioTestAccess;
+
+  void retireSuccessfulStops() {
+    std::erase_if(stops_, [](const auto &job) { return job->succeeded(); });
+  }
+
   static GstPadProbeReturn onPflAudio(GstPad *, GstPadProbeInfo *info,
                                       gpointer data) {
     const auto tap = *static_cast<std::shared_ptr<TapState> *>(data);

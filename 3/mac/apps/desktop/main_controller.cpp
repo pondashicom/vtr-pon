@@ -437,8 +437,11 @@ public:
               if (!timer) {
                 timer = new QTimer(this);
                 timer->setSingleShot(true);
-                connect(timer, &QTimer::timeout, this,
-                        [logItem, id] { logItem(id); });
+                connect(timer, &QTimer::timeout, this, [this, logItem, id, timer] {
+                  itemLogTimers_.remove(id);
+                  timer->deleteLater();
+                  logItem(id);
+                });
               }
               timer->start(250);
             });
@@ -449,7 +452,12 @@ public:
       for (const auto &item : snapshot.items)
         logItem(item.id);
     };
-    connect(playlistModel_, &PlaylistModel::modelReset, this, logInventory);
+    connect(playlistModel_, &PlaylistModel::modelReset, this, [this, logInventory] {
+      // Restored playlists can reuse IDs; discard reservations for the old list.
+      qDeleteAll(itemLogTimers_);
+      itemLogTimers_.clear();
+      logInventory();
+    });
     connect(menuBar->findChild<QAction *>("debugModeAction"), &QAction::toggled,
             this, [this, logInventory](bool enabled) {
               if (!enabled)
@@ -1576,6 +1584,8 @@ private:
             &EditSessionController::setNominalVolume);
     connect(editPanel_, &EditPanel::nominalDelayRequested, editController_,
             &EditSessionController::setNominalDelayFrames);
+    connect(editPanel_, &EditPanel::videoFramingRequested, editController_,
+            &EditSessionController::setVideoFraming);
     connect(editPanel_, &EditPanel::nominalEqRequested, editController_,
             &EditSessionController::setNominalEq);
     operations_->bindMember(A::EditSeek, editController_, &EditSessionController::seek);
@@ -1594,8 +1604,9 @@ private:
     connect(uvcDeviceMonitor_, &UvcDeviceMonitor::devicesChanged, this,
             [this] {
               if (inputControlPanel_) inputControlPanel_->setUvcDevices(uvcDeviceMonitor_->devices());
-              // Retry stored physical-camera previews after virtual-camera
-              // identity registration completes and discovery is unblocked.
+              // An enumeration error also emits devicesChanged. Only a successful
+              // snapshot can establish that a saved physical camera is absent.
+              if (!uvcDeviceMonitor_->isAvailable()) return;
               captureDiscoveryReady_ = true;
               refreshCaptureDevices(true);
             });

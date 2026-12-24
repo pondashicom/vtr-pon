@@ -12,6 +12,7 @@ bool runControllerShortcutsRegression();
 bool runPlatformCapabilitiesRegression();
 bool runSwitcherReportRegression();
 int runMacReturnOutputSettingsRegression();
+int runMacParitySettingsRegression();
 int runMacRolandMidiRegression();
 int runMacRolandProfilesRegression();
 bool runMacAtemRegression(const QString &fixture);
@@ -38,6 +39,7 @@ int main(int argc, char **argv) {
   app.installTranslator(&translator);
   if (app.arguments().contains("--addon-readiness-only")) return runMacAddonReadinessRegression(app);
   if (app.arguments().contains("--return-output-settings-only")) return runMacReturnOutputSettingsRegression();
+  if (app.arguments().contains("--parity-settings-only")) return runMacParitySettingsRegression();
   if (app.arguments().contains("--switcher-report")) return runSwitcherReportRegression() ? 0 : 1;
   const int atem = app.arguments().indexOf("--atem");
   if (atem > 0 && atem + 1 < argc) return runMacAtemRegression(app.arguments().at(atem + 1)) ? 0 : 1;

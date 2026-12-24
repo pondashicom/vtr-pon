@@ -1,6 +1,7 @@
 #include "decklink.h"
 #include "edit_session_controller.h"
 #include "live_edit_audio.h"
+#include "language_text.h"
 #include "live_audio_source.h"
 #include "live_capture_audio.h"
 #include "async_pipeline_start.h"
@@ -499,7 +500,8 @@ void EditSessionController::loadItem(quint64 itemId, const QString &path) {
                       true);
     return;
   }
-  if (!player_.load(path)) {
+  const auto loadState = playlistModel_ ? playlistModel_->itemState(itemId) : std::nullopt;
+  if (!player_.load(path, loadState ? effectiveVideoFraming(*loadState) : VideoFraming{})) {
     panel_->setTransportEnabled(player_.hasMedia());
     panel_->setStatus(QStringLiteral("Failed to load the file into EDIT."), true);
     return;
@@ -596,7 +598,8 @@ void EditSessionController::updateEditorState() {
                 : std::nullopt,
       editPointsEnabled, otherSettingsEnabled,
        gotoTargets, offlineGotoTargets,
-       editState && editState->sourceType == PlaylistSourceType::Uvc);
+       editState && editState->sourceType == PlaylistSourceType::Uvc,
+       editState && supportsVideoAspect(editState->sourceType, editState->mediaType));
   if (editState && !liveDevicePath_.isEmpty())
     liveAudio_->setSettings(editState->settings);
   if (editState && player_.hasMedia() && liveDevicePath_.isEmpty()) {
@@ -605,6 +608,8 @@ void EditSessionController::updateEditorState() {
     (void)player_.setNominalDelayFrames(editState->settings.nominalAudioDelayFrames);
     const auto eq = editState->settings.nominalEqTenthsDb;
     (void)player_.setNominalEq(eq[0] / 10.0, eq[1] / 10.0, eq[2] / 10.0);
+    if (!player_.setVideoFraming(effectiveVideoFraming(*editState)))
+      panel_->setStatus(vtrpon::uiText("edit.display.failed"), true);
   }
 }
 
@@ -900,6 +905,28 @@ void EditSessionController::setNominalDelayFrames(int frames) {
   updateEditorState();
 }
 
+void EditSessionController::setVideoFraming(VideoFraming framing) {
+  if (!panel_ || !playlistModel_) return;
+  const auto state = playlistModel_->itemState(editItemId_);
+  if (!state || !supportsVideoAspect(state->sourceType, state->mediaType) ||
+      !framing.valid() || !player_.hasMedia() ||
+      playlistModel_->itemSettingsLocked(editItemId_)) {
+    updateEditorState();
+    return;
+  }
+  if (!player_.setVideoFraming(framing)) {
+    updateEditorState();
+    panel_->setStatus(vtrpon::uiText("edit.display.failed"), true);
+    return;
+  }
+  auto settings = state->settings;
+  settings.framing = framing;
+  if (!playlistModel_->updateItemSettings(state->id, settings)) {
+    panel_->setStatus(vtrpon::uiText("edit.display.failed"), true);
+  }
+  updateEditorState();
+}
+
 void EditSessionController::setNominalEq(int low, int mid, int high) {
   if (!panel_ || !playlistModel_) return;
   const auto state = playlistModel_->itemState(editItemId_);
@@ -1171,6 +1198,11 @@ void EditSessionController::updateUi() {
   }
   if (player_.isAvailable()) player_.processBusMessages();
   if (liveDevicePath_.isEmpty() && removalPendingId_ == 0 && player_.mediaOffline()) {
+    // Drain the asynchronous stop, but handle each failed load only once so
+    // an old failure cannot overwrite a later media-availability recovery.
+    if (!player_.isBusy()) timer_.stop();
+    QString detail;
+    if (player_.takeEvent(detail) != EditPlayer::Event::MediaOffline) return;
     loadPending_ = false;
     pendingSeekMs_.reset();
     seekLockMs_.reset();

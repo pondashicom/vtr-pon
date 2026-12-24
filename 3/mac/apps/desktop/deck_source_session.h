@@ -109,7 +109,7 @@ private:
     struct BusCallbacks;
     static GstBusSyncReply handleFileBusSync(GstBus *, GstMessage *, gpointer);
     bool prepareFile(const QString &path, qint64 inPointMs, qint64 outPointMs,
-                     double playbackRate);
+                     double playbackRate, VideoFraming framing);
     bool prepareUvc(const QString &path, const QString &audioDeviceId,
                     double itemVolume, GstClock *audioClock);
     bool preparePowerPoint(const QString &path);
@@ -149,6 +149,7 @@ private:
     qint64 inPointMs_ = 0;
     qint64 outPointMs_ = -1;
     double playbackRate_ = 1.0;
+    VideoFraming framing_;
     PreparationState preparationState_ = PreparationState::Empty;
     QString preparationError_;
     bool rangeSeekIssued_ = false;

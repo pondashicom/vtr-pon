@@ -12,7 +12,9 @@ UltraStudio Monitor 3Gで、出力を有効にするたびにSDI色空間がYCbC
 
 両OSで同じ色変換ヘルパーと回帰試験を用意した。Windowsでは公式SDK 16.0と実RuntimeでCTest 7/7が成功し、20回の設定と失敗条件の模擬、SD 2形式・720p・1080・UHD・DCI 4Kの実SDK変換によるカラーバー、黒16・白235、灰色のキーレベルを独立したBT.601／709の計算値と照合した。実機の列挙・送出はしていない。これはMacでのビルド・Runtime試験や実信号の確認を代替しない。
 
-Macでの次の確認は、通常の`bash scripts/macos/build-decklink.sh '/path/to/Blackmagic DeckLink SDK 16.0'`によるビルドと`decklink-output-color-no-hardware`の実行。その後、UltraStudio Monitor 3G→ATEM 2 M/Eで出力OFF→ONを反復し、設定、外部の色・黒・白・灰色、フィル／キー、物理音声・A/V同期を確認する。毎フレームのSDK変換を追加したため、4K／複数出力／長時間の負荷とドロップ、HDMI、インターレースも未確認。配布物の再生成と公開サイトの修正済み表示はまだ行わない。
+2026-12-24にMacで公式SDK 16.0を使ってビルド・署名し、Desktop Video Runtime 16.5で`decklink-output-color-no-hardware`を含む4件の試験がすべて成功した。720×486〜4096×2160の6解像度でYCbCr 4:2:2の画素値を照合し、色設定の繰り返しと設定失敗時の動作も確認した。
+
+実機での確認は残っている。UltraStudio Monitor 3G→ATEM 2 M/Eで出力OFF→ONを反復し、設定、外部の色・黒・白・灰色、フィル／キー、物理音声・A/V同期を確認する。毎フレームのSDK変換を追加したため、4K／複数出力／長時間の負荷とドロップ、HDMI、インターレースも未確認。配布物の再生成と公開サイトの修正済み表示はまだ行わない。
 
 更新日: 2026-10-25。Apple Silicon arm64のみ。利用者から実機確認の協力者が得られたため、従来のMac対応保留を解除して実装した。Windows版アドオン0.3.0（`782819c54e7cdbde07346c379e834adf70c41b67`）を参考に、Mac本体・別配布アドオンを`3/mac`へ追加した。
 

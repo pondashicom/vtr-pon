@@ -1,4 +1,5 @@
 #include "media_thumbnailer.h"
+#include "mac_video_decoder_compat.h"
 #include "uvc_input_guard.h"
 #include <QDebug>
 
@@ -254,6 +255,7 @@ bool configureSourceUri(GstElement *pipeline, const QString &filePath,
     errorDetail = QStringLiteral("Could not create the thumbnail input.");
     return false;
   }
+  vtrpon::configureMacVideoDecoderCompatibility(source.get());
   const QByteArray uri = QUrl::fromLocalFile(filePath).toEncoded();
   g_object_set(source.get(), "uri", uri.constData(), nullptr);
   return true;

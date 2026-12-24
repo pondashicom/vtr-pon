@@ -3,6 +3,13 @@
 #include <gst/base/gstbasesink.h>
 #include <gst/base/gstpushsrc.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <pthread.h>
+#include <pthread/qos.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -24,6 +31,75 @@ constexpr guint64 kLatencyTime = 10 * GST_MSECOND;
 constexpr gsize kOutputChunkBytes = (kRate / 50) * kFrameBytes;
 constexpr const char *kCaps =
     "audio/x-raw,format=F32LE,rate=48000,channels=2,layout=interleaved";
+
+// A late clock wakeup or late receiver can miss a live mixer deadline even
+// when PCM is already available. Give just those streaming tasks a scheduling
+// advantage, without moving PTS, raising process priority or adding latency.
+// Access is serialized by the owning element's object lock. Keep a real
+// handle because a different thread can flush, disconnect or stop the task.
+class AudioTaskPriority {
+public:
+    AudioTaskPriority() = default;
+    AudioTaskPriority(const AudioTaskPriority &) = delete;
+    AudioTaskPriority &operator=(const AudioTaskPriority &) = delete;
+    ~AudioTaskPriority() { reset(); }
+
+    void activate()
+    {
+#ifdef _WIN32
+        if (threadId_ == GetCurrentThreadId()) return;
+        reset();
+        const int previous = GetThreadPriority(GetCurrentThread());
+        if (previous != THREAD_PRIORITY_NORMAL && previous != THREAD_PRIORITY_ABOVE_NORMAL) return;
+        HANDLE process = GetCurrentProcess();
+        HANDLE thread = nullptr;
+        if (!DuplicateHandle(process, GetCurrentThread(), process, &thread,
+                             THREAD_QUERY_INFORMATION | THREAD_SET_INFORMATION, FALSE, 0)) return;
+        if (!SetThreadPriority(thread, THREAD_PRIORITY_HIGHEST)) {
+            CloseHandle(thread);
+            return;
+        }
+        thread_ = thread;
+        threadId_ = GetCurrentThreadId();
+        previous_ = previous;
+#elif defined(__APPLE__)
+        const auto current = pthread_self();
+        if (override_ && pthread_equal(thread_, current)) return;
+        reset();
+        // The mixer and hardware sink depend on these PCM handoff tasks.
+        // An override can be ended by the UI/flush thread and automatically
+        // preserves the task's original requested QoS.
+        override_ = pthread_override_qos_class_start_np(current, QOS_CLASS_USER_INTERACTIVE, 0);
+        if (override_) thread_ = current;
+#endif
+    }
+
+    void reset()
+    {
+#ifdef _WIN32
+        if (!thread_) return;
+        if (GetThreadPriority(thread_) == THREAD_PRIORITY_HIGHEST)
+            SetThreadPriority(thread_, previous_);
+        CloseHandle(thread_);
+        thread_ = nullptr;
+        threadId_ = 0;
+#elif defined(__APPLE__)
+        if (override_) pthread_override_qos_class_end_np(override_);
+        override_ = nullptr;
+        thread_ = nullptr;
+#endif
+    }
+
+private:
+#ifdef _WIN32
+    HANDLE thread_ = nullptr;
+    DWORD threadId_ = 0;
+    int previous_ = THREAD_PRIORITY_NORMAL;
+#elif defined(__APPLE__)
+    pthread_override_t override_ = nullptr;
+    pthread_t thread_ = nullptr;
+#endif
+};
 
 struct BufferUnref {
     void operator()(GstBuffer *buffer) const { gst_buffer_unref(buffer); }
@@ -76,12 +152,14 @@ std::shared_ptr<Channel> findChannel(const std::string &name)
 }
 
 struct SinkState {
+    AudioTaskPriority priority;
     std::atomic_bool detached = false;
     std::string name = "default";
     std::shared_ptr<Channel> channel;
 };
 
 struct SourceState {
+    AudioTaskPriority priority;
     std::string name = "default";
     std::shared_ptr<Channel> channel;
     guint64 bufferTime = kBufferTime;
@@ -188,6 +266,7 @@ gboolean sinkStop(GstBaseSink *base)
 {
     auto *sink = reinterpret_cast<VtrponAudioSink *>(base);
     GST_OBJECT_LOCK(sink);
+    sink->state->priority.reset();
     auto channel = std::move(sink->state->channel);
     GST_OBJECT_UNLOCK(sink);
     updateProducerLatency(channel, 0, sink->state);
@@ -195,9 +274,32 @@ gboolean sinkStop(GstBaseSink *base)
     return TRUE;
 }
 
+// The sender sleeps on its playback clock before render(). Only promote
+// the thread actually pushing PCM, before that first wait.
+GstFlowReturn sinkPrepare(GstBaseSink *base, GstBuffer *)
+{
+    auto *sink = reinterpret_cast<VtrponAudioSink *>(base);
+    GST_OBJECT_LOCK(sink);
+    if (sink->state->channel && !sink->state->detached.load())
+        sink->state->priority.activate();
+    GST_OBJECT_UNLOCK(sink);
+    return GST_FLOW_OK;
+}
+
+gboolean sinkUnlock(GstBaseSink *base)
+{
+    auto *sink = reinterpret_cast<VtrponAudioSink *>(base);
+    GST_OBJECT_LOCK(sink);
+    sink->state->priority.reset();
+    GST_OBJECT_UNLOCK(sink);
+    return TRUE;
+}
+
 gboolean sinkEvent(GstBaseSink *base, GstEvent *event)
 {
     auto *sink = reinterpret_cast<VtrponAudioSink *>(base);
+    if (GST_EVENT_TYPE(event) == GST_EVENT_EOS || GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_START)
+        sinkUnlock(base);
     auto channel = elementChannel(sink);
     switch (GST_EVENT_TYPE(event)) {
     case GST_EVENT_FLUSH_START:
@@ -271,15 +373,16 @@ GstFlowReturn sinkRender(GstBaseSink *base, GstBuffer *input)
         if (sink->state->detached.load() || channel->producer != sink->state || !channel->connected || generation != channel->generation) return GST_FLOW_OK;
         const guint64 limit = gst_util_uint64_scale(
             channel->bufferTime, kRate * kFrameBytes, GST_SECOND);
-        if (channel->queuedBytes && (bytes > limit || channel->queuedBytes > limit - bytes)) {
+        // A PCM MOV can deliver 500.5 ms in one block. Its predecessor may
+        // still have a short tail waiting for the mixer. Keep at most the
+        // normal backlog plus one oversized block in this generation.
+        const auto allowedPrior = bytes > limit ? limit : limit - bytes;
+        if (channel->queuedBytes > allowedPrior) {
             // An unavailable/stalled output must not make the media decoder
             // fail. Keep storage bounded and resume with current PCM rather
             // than replaying an old backlog when the receiver recovers.
             channel->clearLocked();
         }
-        // Demuxers may deliver a single PCM block larger than buffer-time
-        // (e.g. 500.5 ms from a PCM MOV). Keep that block intact: the bound is
-        // the configured backlog or one input block, never an unbounded queue.
         channel->queuedBytes += bytes;
         channel->buffers.push_back(std::move(buffer));
     }
@@ -376,6 +479,10 @@ gboolean sourceUnlock(GstBaseSrc *base)
     } else {
         source->state->interrupted.store(true);
     }
+    // Publish the interruption first so a racing create cannot re-activate.
+    GST_OBJECT_LOCK(source);
+    source->state->priority.reset();
+    GST_OBJECT_UNLOCK(source);
     return TRUE;
 }
 
@@ -390,6 +497,7 @@ gboolean sourceStop(GstBaseSrc *base)
     auto *source = reinterpret_cast<VtrponAudioSource *>(base);
     source->state->interrupted.store(true);
     GST_OBJECT_LOCK(source);
+    source->state->priority.reset();
     auto channel = std::move(source->state->channel);
     GST_OBJECT_UNLOCK(source);
     if (channel) {
@@ -407,7 +515,10 @@ gboolean sourceStop(GstBaseSrc *base)
 GstFlowReturn sourceCreate(GstPushSrc *base, GstBuffer **output)
 {
     auto *source = reinterpret_cast<VtrponAudioSource *>(base);
-    auto channel = elementChannel(source);
+    GST_OBJECT_LOCK(source);
+    auto channel = source->state->channel;
+    if (channel && !source->state->interrupted.load()) source->state->priority.activate();
+    GST_OBJECT_UNLOCK(source);
     if (!channel) return GST_FLOW_FLUSHING;
     bool skippedOldAudio = false;
     for (;;) {
@@ -599,6 +710,8 @@ void vtrpon_audio_sink_class_init(VtrponAudioSinkClass *klass)
     auto *base = GST_BASE_SINK_CLASS(klass);
     base->start = sinkStart;
     base->stop = sinkStop;
+    base->unlock = sinkUnlock;
+    base->prepare = sinkPrepare;
     base->event = sinkEvent;
     base->render = sinkRender;
 }
@@ -670,6 +783,7 @@ void vtrpon::disconnectProgramAudioProducer(GstElement *element)
     auto *sink = reinterpret_cast<VtrponAudioSink *>(element);
     sink->state->detached.store(true);
     GST_OBJECT_LOCK(sink);
+    sink->state->priority.reset();
     auto channel = std::move(sink->state->channel);
     GST_OBJECT_UNLOCK(sink);
     clearProducerChannel(channel, sink->state, true);

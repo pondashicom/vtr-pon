@@ -567,6 +567,12 @@ void VstService::scan() {
     if (!common.isEmpty()) roots.append(common + QStringLiteral("/VST3"));
     if (!local.isEmpty()) roots.append(local + QStringLiteral("/Programs/Common/VST3"));
 #endif
+    // Embedders and isolated UI contracts can supply search roots without
+    // touching the user's installed plug-ins or changing the standard paths.
+    if (auto *app = QCoreApplication::instance()) {
+        const auto configured = app->property("vtrpon.vstScanRoots");
+        if (configured.isValid()) roots = configured.toStringList();
+    }
     d->catalog = {}; d->scanSnapshot = {};
     d->scanBusy = d->scanRequested = true; d->scanCanceled = false;
     d->scanState = VstScan::start(addonPath(), roots, QCoreApplication::applicationPid());

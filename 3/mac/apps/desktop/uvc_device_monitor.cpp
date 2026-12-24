@@ -102,6 +102,9 @@ bool UvcDeviceMonitor::shutdownComplete() const {
 void UvcDeviceMonitor::refreshDevices() {
   if (!worker_ || shutdownRequested_) return;
   auto snapshot = worker_->snapshot();
+  // NDI and DeckLink refreshes also read devices() between notifications.
+  // Only a successful scan (including an empty list) can remove a camera.
+  if (!snapshot.available) snapshot.devices = devices_;
   if (snapshot.devices == devices_ && snapshot.available == started_ &&
       snapshot.error == errorDetail_) return;
   devices_ = std::move(snapshot.devices);

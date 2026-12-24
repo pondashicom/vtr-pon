@@ -13,5 +13,5 @@ cmake -S "$vtrpon_source_dir" -B "$vtrpon_test_dir" -G Ninja \
 cmake --build "$vtrpon_test_dir" --parallel "$CMAKE_BUILD_PARALLEL_LEVEL" --target \
   controller-shortcuts-headless-test mac-midi-control-test language-catalog-test program-playout-transition-test
 ctest --test-dir "$vtrpon_test_dir" \
-  -R '^(mac-roland-profiles|mac-roland-midi|mac-midi-control|mac-midi-external|platform-capabilities|platform-capabilities-ja|mac-atem-host|mac-atem-host-ja|switcher-report|switcher-report-ja|language-catalog|switcher-control)$' \
+  -R '^(mac-roland-profiles|mac-roland-midi|mac-midi-control|mac-midi-external|platform-capabilities|platform-capabilities-ja|mac-atem-host|mac-atem-host-ja|mac-atem-host-legacy|atem-playout-event|atem-playout-poll|atem-playout-lan|switcher-report|switcher-report-ja|language-catalog|switcher-control|switcher-input-timing)$' \
   --output-on-failure --no-tests=error --output-junit "$vtrpon_test_dir/switcher-regressions.xml"

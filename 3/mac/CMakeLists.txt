@@ -765,6 +765,11 @@ if(BUILD_TESTING)
       set(_vtrpon_playout_qpa windows)
     endif()
     qt_add_executable(program-playout-transition-test
+      tests/edit_selection_test.cpp
+      apps/desktop/edit_panel.cpp
+      apps/desktop/edit_session_controller.cpp
+      apps/desktop/edit_player.cpp
+      apps/desktop/edit_pfl_output.cpp
       tests/controller_shortcuts_test.cpp
       apps/desktop/controller_shortcuts.cpp
       apps/desktop/controller_shortcuts.h
@@ -869,9 +874,18 @@ if(BUILD_TESTING)
       PkgConfig::GSTREAMER PkgConfig::GSTREAMER_APP ${_vtrpon_playout_platform_libraries})
     add_dependencies(program-playout-transition-test VTRPON_lrelease)
     add_test(NAME program-playout-transition COMMAND program-playout-transition-test)
+    add_test(NAME edit-selection COMMAND program-playout-transition-test --edit-selection-only)
+    add_test(NAME edit-selection-standby COMMAND program-playout-transition-test --edit-selection-only 40 40 --standby)
+    set_tests_properties(edit-selection edit-selection-standby PROPERTIES
+      TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=${_vtrpon_playout_qpa}" RUN_SERIAL TRUE)
+    if(APPLE)
+      set_tests_properties(edit-selection edit-selection-standby PROPERTIES LABELS "mac-playout-contracts")
+    endif()
     if(APPLE)
       add_test(NAME switcher-control COMMAND program-playout-transition-test --switcher-only)
-      set_tests_properties(switcher-control PROPERTIES TIMEOUT 90 ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
+      set_tests_properties(switcher-control PROPERTIES TIMEOUT 150 ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
+      add_test(NAME switcher-input-timing COMMAND program-playout-transition-test --switcher-timing-only)
+      set_tests_properties(switcher-input-timing PROPERTIES TIMEOUT 150 ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
     endif()
     if(WIN32)
       add_test(NAME document-import-queue
@@ -950,6 +964,8 @@ if(BUILD_TESTING)
       # Keep them distinct from tests that can run with Qt's offscreen plugin.
       set_tests_properties(program-playout-transition deck-source-session dual-deck-player-contract
         PROPERTIES LABELS "mac-playout-contracts" RUN_SERIAL TRUE)
+      # The full suite includes bounded LAN timeout/reconnect regressions.
+      set_tests_properties(program-playout-transition PROPERTIES TIMEOUT 300)
     endif()
   endif()
 
@@ -1262,6 +1278,10 @@ if(BUILD_TESTING)
   if(WIN32)
     set_tests_properties(playlist-panel-drag-drop PROPERTIES
       ENVIRONMENT "QT_QPA_PLATFORM=windows")
+  elseif(APPLE)
+    # This contract includes native focus, popups and keyboard input.
+    set_tests_properties(playlist-panel-drag-drop PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=cocoa" RUN_SERIAL TRUE TIMEOUT 120)
   else()
     set_tests_properties(playlist-panel-drag-drop PROPERTIES
       ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -1274,6 +1294,8 @@ if(BUILD_TESTING)
     apps/desktop/controller_window_scaling.h
     apps/desktop/controller_operations.h
     tests/edit_panel_duration_control_test.cpp
+    apps/desktop/input_control_panel.cpp
+    apps/desktop/input_control_panel.h
     apps/desktop/audio_fader_widget.cpp
     apps/desktop/audio_fader_widget.h
     apps/desktop/audio_meter_widget.cpp
@@ -1308,6 +1330,9 @@ if(BUILD_TESTING)
     set_tests_properties(midi-master-control PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   endif()
   add_dependencies(edit-panel-duration-control-test release_translations)
+  qt_add_resources(edit-panel-duration-control-test "edit_test_styles"
+    PREFIX "/vtrpon"
+    FILES ${VTRPON_STYLE_RESOURCES})
 
   if(CMAKE_CONFIGURATION_TYPES)
     # Widget tests load QM files beside the executable. Multi-config builds
@@ -1880,6 +1905,12 @@ if(APPLE)
     endif()
   endforeach()
   if(BUILD_TESTING)
+    qt_add_executable(mac-camera-discovery-test tests/mac_camera_discovery_test.cpp
+      apps/desktop/uvc_device_monitor.cpp apps/desktop/uvc_device_monitor.h)
+    target_include_directories(mac-camera-discovery-test PRIVATE apps/desktop)
+    target_link_libraries(mac-camera-discovery-test PRIVATE Qt6::Core PkgConfig::GSTREAMER)
+    add_test(NAME mac-capture-discovery COMMAND mac-camera-discovery-test)
+    set_tests_properties(mac-capture-discovery PROPERTIES TIMEOUT 30)
     qt_add_executable(mac-capture-test tests/mac_capture_test.cpp
       apps/desktop/deck_source_session.cpp apps/desktop/deck_source_session.h
       apps/desktop/uvc_source_session_manager.cpp apps/desktop/uvc_source_session_manager.h
@@ -2048,15 +2079,25 @@ if(APPLE AND BUILD_TESTING)
   target_include_directories(playlist-media-path-test PRIVATE apps/desktop)
   target_link_libraries(playlist-media-path-test PRIVATE Qt6::Core)
   add_test(NAME playlist-media-path COMMAND playlist-media-path-test)
-  add_library(mac-atem-fixture SHARED tests/mac_atem_fixture.cpp)
-  target_include_directories(mac-atem-fixture PRIVATE apps/desktop)
-  set_target_properties(mac-atem-fixture PROPERTIES PREFIX "")
-  add_custom_command(TARGET mac-atem-fixture POST_BUILD
-    COMMAND /usr/bin/codesign --force --sign - --timestamp=none "$<TARGET_FILE:mac-atem-fixture>" VERBATIM)
-  add_dependencies(controller-shortcuts-headless-test mac-atem-fixture)
+  foreach(fixture IN ITEMS mac-atem-fixture mac-atem-legacy-fixture)
+    add_library(${fixture} SHARED tests/mac_atem_fixture.cpp)
+    target_include_directories(${fixture} PRIVATE apps/desktop)
+    set_target_properties(${fixture} PROPERTIES PREFIX "")
+    add_custom_command(TARGET ${fixture} POST_BUILD
+      COMMAND /usr/bin/codesign --force --sign - --timestamp=none "$<TARGET_FILE:${fixture}>" VERBATIM)
+    add_dependencies(controller-shortcuts-headless-test ${fixture})
+  endforeach()
+  target_compile_definitions(mac-atem-legacy-fixture PRIVATE VTRPON_ATEM_LEGACY_FIXTURE)
+  add_dependencies(program-playout-transition-test mac-atem-fixture)
+  foreach(variant IN ITEMS event poll lan)
+    add_test(NAME atem-playout-${variant} COMMAND program-playout-transition-test
+      --atem-timing "$<TARGET_FILE:mac-atem-fixture>" ${variant})
+    set_tests_properties(atem-playout-${variant} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
+  endforeach()
   add_test(NAME mac-atem-host COMMAND controller-shortcuts-headless-test --atem "$<TARGET_FILE:mac-atem-fixture>")
   add_test(NAME mac-atem-host-ja COMMAND controller-shortcuts-headless-test --japanese --atem "$<TARGET_FILE:mac-atem-fixture>")
-  set_tests_properties(mac-atem-host mac-atem-host-ja PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  add_test(NAME mac-atem-host-legacy COMMAND controller-shortcuts-headless-test --atem "$<TARGET_FILE:mac-atem-legacy-fixture>" --legacy)
+  set_tests_properties(mac-atem-host mac-atem-host-ja mac-atem-host-legacy PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   add_test(NAME switcher-report COMMAND controller-shortcuts-headless-test --switcher-report)
   add_test(NAME switcher-report-ja COMMAND controller-shortcuts-headless-test --switcher-report --japanese)
   set_tests_properties(switcher-report switcher-report-ja PROPERTIES TIMEOUT 45 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -2269,6 +2310,14 @@ endif()
 if(APPLE)
   option(VTRPON_MAC_CAMERA_TEST "Build the real Camera Extension acceptance test" OFF)
   if(VTRPON_MAC_CAMERA_TEST)
+    add_executable(mac-virtual-camera-fault-sender EXCLUDE_FROM_ALL apps/desktop/virtual_camera/sender_mac.mm)
+    target_compile_definitions(mac-virtual-camera-fault-sender PRIVATE VTRPON_VCAM_TEST)
+    target_link_libraries(mac-virtual-camera-fault-sender PRIVATE "-framework Foundation" "-framework CoreMediaIO" "-framework CoreMedia" "-framework CoreVideo")
+    add_executable(mac-virtual-camera-retry-test EXCLUDE_FROM_ALL tests/mac_virtual_camera_retry_test.cpp)
+    target_include_directories(mac-virtual-camera-retry-test PRIVATE apps/desktop)
+    target_link_libraries(mac-virtual-camera-retry-test PRIVATE vtrpon-mac-virtual-camera)
+    add_dependencies(mac-virtual-camera-retry-test mac-virtual-camera-fault-sender release_translations)
+
     add_executable(mac-virtual-camera-test tests/mac_virtual_camera_test.cpp
       apps/desktop/program_gpu_compositor_mac.mm apps/desktop/dsk_playback.cpp)
     target_include_directories(mac-virtual-camera-test PRIVATE apps/desktop)
@@ -2336,4 +2385,40 @@ if(APPLE AND BUILD_TESTING)
   set_tests_properties(mac-return-output-absent PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15 RUN_SERIAL TRUE)
   add_test(NAME mac-return-output-settings COMMAND controller-shortcuts-headless-test --return-output-settings-only)
   set_tests_properties(mac-return-output-settings PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+endif()
+
+if(APPLE AND BUILD_TESTING)
+  add_test(NAME program-video-aspect COMMAND program-playout-transition-test --video-aspect-only)
+  set_tests_properties(program-video-aspect PROPERTIES TIMEOUT 90 ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
+  target_sources(controller-shortcuts-headless-test PRIVATE tests/mac_parity_settings_test.cpp)
+  add_test(NAME mac-parity-settings COMMAND controller-shortcuts-headless-test --parity-settings-only)
+  add_test(NAME mac-parity-settings-ja COMMAND controller-shortcuts-headless-test --japanese --parity-settings-only)
+  set_tests_properties(mac-parity-settings mac-parity-settings-ja PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
+endif()
+
+if(APPLE AND BUILD_TESTING)
+  add_test(NAME mac-vst-scan-ui COMMAND playlist-panel-drag-drop-test --verify-vst-scan-only)
+  set_tests_properties(mac-vst-scan-ui PROPERTIES TIMEOUT 45 ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
+  add_test(NAME mac-jpeg-color COMMAND program-playout-transition-test --jpeg-color-only)
+  set_tests_properties(mac-jpeg-color PROPERTIES TIMEOUT 90 ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
+endif()
+
+if(APPLE)
+  add_library(vtrpon-video-framing STATIC apps/desktop/gst_video_aspect.cpp)
+  target_link_libraries(vtrpon-video-framing PUBLIC PkgConfig::GSTREAMER)
+  # Include every current playback fixture as well as the normal application.
+  get_property(_vtrpon_framing_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+  foreach(_vtrpon_target IN LISTS _vtrpon_framing_targets)
+    get_target_property(_vtrpon_sources ${_vtrpon_target} SOURCES)
+    if("${_vtrpon_sources}" MATCHES "apps/desktop/(edit_player|deck_source_session)\\.cpp")
+      target_link_libraries(${_vtrpon_target} PRIVATE vtrpon-video-framing)
+    endif()
+  endforeach()
+  if(BUILD_TESTING)
+    add_executable(mac-video-framing-test tests/mac_video_framing_test.cpp)
+    target_include_directories(mac-video-framing-test PRIVATE apps/desktop)
+    target_link_libraries(mac-video-framing-test PRIVATE vtrpon-video-framing PkgConfig::GSTREAMER_APP)
+    add_test(NAME mac-video-framing COMMAND mac-video-framing-test)
+    set_tests_properties(mac-video-framing PROPERTIES TIMEOUT 45)
+  endif()
 endif()

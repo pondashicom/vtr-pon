@@ -62,6 +62,21 @@
         "subprojects/gst-plugins-base/gst-libs/gst/fft/kiss_fft_f32.c",
         "subprojects/gst-plugins-base/gst-libs/gst/fft/kiss_fftr_f32.h"
       ]
+    },
+    {
+      "component": "gstreamer",
+      "path": "supplemental/gstreamer/videocrop/COPYRIGHT-HEADERS.txt",
+      "sha256": "0f83bcacb75f7e26cc9e4eaddc168ada9e45286c3aedf47ed6b558bfe466caed",
+      "sourceUrl": "https://gitlab.freedesktop.org/gstreamer/gstreamer/-/archive/1.28.1/gstreamer-1.28.1.tar.bz2",
+      "sourceArchiveSha256": "86ec0179104664a1ca6de57d7c886d3a8aa0491d1a243d02514b306885272b91",
+      "sourceFiles": [
+        "subprojects/gst-plugins-good/gst/videocrop/gstaspectratiocrop.c",
+        "subprojects/gst-plugins-good/gst/videocrop/gstaspectratiocrop.h",
+        "subprojects/gst-plugins-good/gst/videocrop/gstvideocrop.c",
+        "subprojects/gst-plugins-good/gst/videocrop/gstvideocrop.h",
+        "subprojects/gst-plugins-good/gst/videocrop/gstvideocropplugin.c"
+      ],
+      "scope": "Original source headers for the selected videocrop plugin, including aspectratiocrop. The release inventory must be regenerated for the new payload."
     }
   ]
 }

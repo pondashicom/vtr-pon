@@ -16,6 +16,7 @@
 
 QWidget#controllerWindow,
 QDialog#operatorTimerSettingsDialog,
+QDialog#editDisplayDialog,
 QDialog#programMasterEqWindow,
 QDialog[itemEqWindow="true"] {
   color: #E3E2E8;
@@ -24,6 +25,7 @@ QDialog[itemEqWindow="true"] {
   font-size: 9pt;
 }
 
+QDialog#editDisplayDialog QLabel,
 QDialog#operatorTimerSettingsDialog QLabel,
 QDialog#programMasterEqWindow QLabel,
 QDialog[itemEqWindow="true"] QLabel {
@@ -328,8 +330,35 @@ QCheckBox#playlistCrossfadeCheckBox:focus {
   color: #FFFFFF;
 }
 
+QFrame#editDisplayDivider {
+    background: #73757E;
+    border: none;
+}
+
+QCheckBox#editCropEnabled {
+    color: #E3E2E8;
+    spacing: 8px;
+}
+
+QCheckBox#editCropEnabled::indicator {
+    width: 10px;
+    height: 10px;
+    border-radius: 6px;
+    border: 1px solid #73757E;
+    background: #17191E;
+}
+
+QCheckBox#editCropEnabled::indicator:checked {
+    background: #A8C7FA;
+}
+
+QCheckBox#editCropEnabled::indicator:focus {
+    border-color: #A8C7FA;
+}
+
 QDoubleSpinBox[fadeDurationSpinBox="true"],
 QSpinBox[audioDelayControl="true"],
+QDoubleSpinBox[displayValue="true"],
 QDoubleSpinBox#editFadeInDurationSpinBox,
 QDoubleSpinBox#editFadeOutDurationSpinBox,
 QDoubleSpinBox#editEndCrossfadeDurationSpinBox,
@@ -338,6 +367,7 @@ QDialog#operatorTimerSettingsDialog QSpinBox,
 QLineEdit#operatorMonitorCueInput,
 QSpinBox#editRepeatCountSpinBox,
 QComboBox#editGotoTargetComboBox,
+QComboBox#editAspectModeComboBox,
 QComboBox#editRepeatEndModeComboBox,
 QComboBox#inputUvcDeviceComboBox,
 QComboBox#playlistBulkOperationComboBox,
@@ -353,6 +383,7 @@ QLineEdit#playlistNameEdit {
 
 QDoubleSpinBox[fadeDurationSpinBox="true"],
 QSpinBox[audioDelayControl="true"],
+QDoubleSpinBox[displayValue="true"],
 QDoubleSpinBox#editFadeInDurationSpinBox,
 QDoubleSpinBox#editFadeOutDurationSpinBox,
 QDoubleSpinBox#editEndCrossfadeDurationSpinBox,
@@ -366,6 +397,7 @@ QSpinBox#editRepeatCountSpinBox {
 
 QDoubleSpinBox[fadeDurationSpinBox="true"],
 QSpinBox[audioDelayControl="true"],
+QDoubleSpinBox[displayValue="true"],
 QDoubleSpinBox#editFadeInDurationSpinBox,
 QDoubleSpinBox#editFadeOutDurationSpinBox,
 QDoubleSpinBox#editEndCrossfadeDurationSpinBox,
@@ -375,6 +407,7 @@ QLineEdit#operatorMonitorCueInput,
 QSpinBox#editRepeatCountSpinBox,
 QDoubleSpinBox[fadeDurationSpinBox="true"] QLineEdit,
 QSpinBox[audioDelayControl="true"] QLineEdit,
+QDoubleSpinBox[displayValue="true"] QLineEdit,
 QDoubleSpinBox#editFadeInDurationSpinBox QLineEdit,
 QDoubleSpinBox#editFadeOutDurationSpinBox QLineEdit,
 QDoubleSpinBox#editEndCrossfadeDurationSpinBox QLineEdit,
@@ -387,6 +420,7 @@ QSpinBox#editRepeatCountSpinBox QLineEdit {
 
 QDoubleSpinBox[fadeDurationSpinBox="true"]:hover,
 QSpinBox[audioDelayControl="true"]:hover,
+QDoubleSpinBox[displayValue="true"]:hover,
 QDoubleSpinBox#editFadeInDurationSpinBox:hover,
 QDoubleSpinBox#editFadeOutDurationSpinBox:hover,
 QDoubleSpinBox#editEndCrossfadeDurationSpinBox:hover,
@@ -395,6 +429,7 @@ QDialog#operatorTimerSettingsDialog QSpinBox:hover,
 QLineEdit#operatorMonitorCueInput:hover,
 QSpinBox#editRepeatCountSpinBox:hover,
 QComboBox#editGotoTargetComboBox:hover,
+QComboBox#editAspectModeComboBox:hover,
 QComboBox#editRepeatEndModeComboBox:hover,
 QComboBox#inputUvcDeviceComboBox:hover,
 QComboBox#playlistBulkOperationComboBox:hover,
@@ -404,6 +439,7 @@ QLineEdit#playlistNameEdit:hover {
 
 QDoubleSpinBox[fadeDurationSpinBox="true"]:focus,
 QSpinBox[audioDelayControl="true"]:focus,
+QDoubleSpinBox[displayValue="true"]:focus,
 QDoubleSpinBox#editFadeInDurationSpinBox:focus,
 QDoubleSpinBox#editFadeOutDurationSpinBox:focus,
 QDoubleSpinBox#editEndCrossfadeDurationSpinBox:focus,
@@ -412,6 +448,7 @@ QDialog#operatorTimerSettingsDialog QSpinBox:focus,
 QLineEdit#operatorMonitorCueInput:focus,
 QSpinBox#editRepeatCountSpinBox:focus,
 QComboBox#editGotoTargetComboBox:focus,
+QComboBox#editAspectModeComboBox:focus,
 QComboBox#editRepeatEndModeComboBox:focus,
 QComboBox#inputUvcDeviceComboBox:focus,
 QComboBox#playlistBulkOperationComboBox:focus,
@@ -421,6 +458,7 @@ QLineEdit#playlistNameEdit:focus {
 
 QDoubleSpinBox[fadeDurationSpinBox="true"]:disabled,
 QSpinBox[audioDelayControl="true"]:disabled,
+QDoubleSpinBox[displayValue="true"]:disabled,
 QDoubleSpinBox#editFadeInDurationSpinBox:disabled,
 QDoubleSpinBox#editFadeOutDurationSpinBox:disabled,
 QDoubleSpinBox#editEndCrossfadeDurationSpinBox:disabled,
@@ -429,6 +467,7 @@ QDialog#operatorTimerSettingsDialog QSpinBox:disabled,
 QLineEdit#operatorMonitorCueInput:disabled,
 QSpinBox#editRepeatCountSpinBox:disabled,
 QComboBox#editGotoTargetComboBox:disabled,
+QComboBox#editAspectModeComboBox:disabled,
 QComboBox#editRepeatEndModeComboBox:disabled,
 QComboBox#inputUvcDeviceComboBox:disabled,
 QComboBox#playlistBulkOperationComboBox:disabled,
@@ -499,6 +538,7 @@ QLineEdit#editOutPointTimeEdit:disabled {
 }
 
 QComboBox#editGotoTargetComboBox::drop-down,
+QComboBox#editAspectModeComboBox::drop-down,
 QComboBox#editRepeatEndModeComboBox::drop-down,
 QComboBox#inputUvcDeviceComboBox::drop-down,
 QComboBox#playlistBulkOperationComboBox::drop-down {
@@ -509,6 +549,7 @@ QComboBox#playlistBulkOperationComboBox::drop-down {
 }
 
 QComboBox#editGotoTargetComboBox::down-arrow,
+QComboBox#editAspectModeComboBox::down-arrow,
 QComboBox#editRepeatEndModeComboBox::down-arrow,
 QComboBox#inputUvcDeviceComboBox::down-arrow,
 QComboBox#playlistBulkOperationComboBox::down-arrow {
@@ -518,6 +559,7 @@ QComboBox#playlistBulkOperationComboBox::down-arrow {
 }
 
 QComboBox#editGotoTargetComboBox QAbstractItemView,
+QComboBox#editAspectModeComboBox QAbstractItemView,
 QComboBox#editRepeatEndModeComboBox QAbstractItemView,
 QComboBox#inputUvcDeviceComboBox QAbstractItemView,
 QComboBox#playlistBulkOperationComboBox QAbstractItemView {

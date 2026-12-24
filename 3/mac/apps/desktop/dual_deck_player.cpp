@@ -4,6 +4,7 @@
 #include "program_audio_meter.h"
 #include "deck_source_session.h"
 #include "bgm_playback.h"
+#include "program_fullscreen_layout.h"
 
 #if defined(_WIN32) || defined(__APPLE__)
 #include "dsk_playback.h"
@@ -459,8 +460,58 @@ public:
 #endif
     }
 
+    bool hasReadyStandbyFrame() const
+    {
+#if defined(_WIN32) || defined(__APPLE__)
+        return programGpuCompositor_ && cueDeck_ >= 0 && cueStatus_ == CueStatus::Ready
+            && decks_[cueDeck_].hasVideo() && !decks_[cueDeck_].mediaOffline()
+            && programGpuCompositor_->deckFrameReady(cueDeck_);
+#else
+        return false;
+#endif
+    }
+
+    // Only expose a paused, pre-rolled deck while OFF AIR. It stays a cue:
+    // no transport change, audio routing, item clock or ON AIR notification.
+    bool showSilentStandby(bool enabled)
+    {
+#if defined(_WIN32) || defined(__APPLE__)
+        if (!programGpuCompositor_ || currentDeckIndex() >= 0) return false;
+        if (enabled && !hasReadyStandbyFrame()) return false;
+        if (enabled == standbyShown_) return true;
+        if (enabled) programAudioOutput_.setDeckAudible(cueDeck_, false);
+        if (!programGpuCompositor_->setDeckLayers(enabled ? cueDeck_ : -1,
+                                                 enabled ? 1.0F : 0.0F, -1, 0.0F))
+            return false;
+        standbyShown_ = enabled;
+        return true;
+#else
+        return false;
+#endif
+    }
+
+    quint64 deckRevision() const {
+#if defined(_WIN32) || defined(__APPLE__)
+        if (programGpuCompositor_) return programGpuCompositor_->deckRevision();
+#endif
+        return 0;
+    }
+    quint64 renderedDeckRevision() const {
+#if defined(_WIN32) || defined(__APPLE__)
+        if (programGpuCompositor_) return programGpuCompositor_->renderedDeckRevision();
+#endif
+        return 0;
+    }
+    quint64 presentedDeckRevision() const {
+#if defined(_WIN32) || defined(__APPLE__)
+        if (programGpuCompositor_) return programGpuCompositor_->presentedDeckRevision();
+#endif
+        return 0;
+    }
+
     bool clearCue()
     {
+        if (standbyShown_) showSilentStandby(false);
         if (!isAvailable()) {
             return false;
         }
@@ -572,6 +623,7 @@ public:
 #if !defined(_WIN32) && !defined(__APPLE__)
         showProgramSurface(incomingDeck);
 #endif
+        standbyShown_ = false;
         currentDeck_.store(incomingDeck, std::memory_order_relaxed);
         programFrameClearedForStop_ = false;
         programFrameRestorePending_ = false;
@@ -649,25 +701,35 @@ public:
         return true;
     }
 
-    ClearMediaResult clearMedia()
+    ClearMediaResult clearMedia(bool keepCue)
     {
         if (!available_) {
             return ClearMediaResult::Unavailable;
         }
 
 #if defined(_WIN32) || defined(__APPLE__)
-        if (!programGpuCompositor_->setDeckLayers(-1, 0.0F, -1, 0.0F)) {
+        if (keepCue) {
+            if (crossfadeActive_ || currentDeckIndex() < 0 || cueDeck_ == currentDeckIndex()
+                || !hasReadyStandbyFrame() || decks_[cueDeck_].sourceType() != DeckSourceType::File) {
+                return ClearMediaResult::Failed;
+            }
+            programAudioOutput_.setDeckAudible(cueDeck_, false);
+        }
+        // Publish exactly one layer change. A ready cue never shares a layer
+        // with the held frame and stays paused until the switcher returns.
+        if (!programGpuCompositor_->setDeckLayers(keepCue ? cueDeck_ : -1,
+                                                  keepCue ? 1.0F : 0.0F, -1, 0.0F)) {
             return ClearMediaResult::Failed;
         }
 #else
+        if (keepCue) return ClearMediaResult::Failed;
         showProgramSurface(-1);
 #endif
 
-        // Program is visibly blank from this point and OFF AIR is therefore
-        // committed. Remaining source detach/teardown work is best-effort:
-        // returning Failed after this point would leave a black Program while
-        // the controller still advertised ON AIR.
+        standbyShown_ = keepCue;
+        // OFF AIR is committed. Remaining source teardown is best-effort.
         for (int index = 0; index < static_cast<int>(decks_.size()); ++index) {
+            if (keepCue && index == cueDeck_) continue;
             programAudioOutput_.setDeckAudible(index, false);
             (void)decks_[index].clearAfterOffAir();
         }
@@ -684,9 +746,11 @@ public:
 #if defined(_WIN32) || defined(__APPLE__)
         programGpuCompositor_->setItemFadeProgress(itemVideoFadeProgress_);
 #endif
-        cueDeck_ = -1;
-        cueStatus_ = CueStatus::Empty;
-        cueErrorDetail_.clear();
+        if (!keepCue) {
+            cueDeck_ = -1;
+            cueStatus_ = CueStatus::Empty;
+            cueErrorDetail_.clear();
+        }
         stopped_ = true;
         pendingEvent_ = Event::None;
         pendingEventDetail_.clear();
@@ -1689,7 +1753,31 @@ private:
             return false;
         }
 
-        videoLayout_ = new QStackedLayout(videoWindow_);
+        // The fullscreen window holds a black backdrop and a content widget.
+        // ProgramFullscreenLayout either stretches the content over the
+        // whole display or keeps the canvas aspect ratio with black bars.
+        auto *videoBackdrop = new QWidget(videoWindow_);
+        videoBackdrop->setObjectName(QStringLiteral("program-fullscreen-backdrop"));
+        videoBackdrop->setFocusPolicy(Qt::NoFocus);
+        videoBackdrop->setAttribute(Qt::WA_TransparentForMouseEvents);
+        videoBackdrop->setAutoFillBackground(true);
+        QPalette backdropPalette = videoBackdrop->palette();
+        backdropPalette.setColor(QPalette::Window, Qt::black);
+        videoBackdrop->setPalette(backdropPalette);
+        auto *videoContent = new QWidget(videoWindow_);
+        videoContent->setObjectName(QStringLiteral("program-fullscreen-content"));
+        videoContent->setFocusPolicy(Qt::NoFocus);
+        videoContent->setAttribute(Qt::WA_TransparentForMouseEvents);
+#if defined(_WIN32) || defined(__APPLE__)
+        const QSize canvas(static_cast<int>(outputGeometry_.width),
+                           static_cast<int>(outputGeometry_.height));
+#else
+        const QSize canvas(1920, 1080);
+#endif
+        new vtrpon::ProgramFullscreenLayout(
+            videoWindow_, canvas, videoBackdrop, videoContent);
+
+        videoLayout_ = new QStackedLayout(videoContent);
         videoLayout_->setContentsMargins(0, 0, 0, 0);
         videoLayout_->setStackingMode(QStackedLayout::StackAll);
         monitorLayout_ = new QStackedLayout(monitorWindow_);
@@ -1698,19 +1786,19 @@ private:
 
 #if defined(_WIN32) || defined(__APPLE__)
         gpuVideoSurface_ = addVideoSurface(
-            videoWindow_, videoLayout_, QStringLiteral("program-gpu-output"));
+            videoContent, videoLayout_, QStringLiteral("program-gpu-output"));
         gpuMonitorSurface_ = addVideoSurface(
             monitorWindow_, monitorLayout_, QStringLiteral("monitor-gpu-output"));
 #else
         blackVideoSurface_ = addVideoSurface(
-            videoWindow_, videoLayout_, QStringLiteral("program-black"));
+            videoContent, videoLayout_, QStringLiteral("program-black"));
         blackMonitorSurface_ = addVideoSurface(
             monitorWindow_, monitorLayout_, QStringLiteral("monitor-black"));
         for (int index = 0; index < static_cast<int>(decks_.size()); ++index) {
             const QString suffix = index == 0
                 ? QStringLiteral("a") : QStringLiteral("b");
             deckSurfaces_[index].video = addVideoSurface(
-                videoWindow_, videoLayout_,
+                videoContent, videoLayout_,
                 QStringLiteral("program-deck-") + suffix);
             deckSurfaces_[index].monitor = addVideoSurface(
                 monitorWindow_, monitorLayout_,
@@ -1817,20 +1905,11 @@ private:
         cueErrorDetail_ = result.errorDetail;
     }
 
-    void drainBus(GstBus *bus)
-    {
-        if (!bus) {
-            return;
-        }
-        while (GstMessage *message = gst_bus_pop(bus)) {
-            gst_message_unref(message);
-        }
-    }
-
     void pollBuses()
     {
-        if (programAudioOutput_.deviceChanging()) drainBus(programAudioOutput_.bus());
-        else pollBus(programAudioOutput_.bus(), -1);
+        // Let the output finish classifying the open before consuming errors.
+        // A new sink may fail immediately after it reaches PLAYING.
+        if (!programAudioOutput_.deviceChanging()) pollBus(programAudioOutput_.bus(), -1);
         bgm_.pollBus();
         for (int index = 0; index < static_cast<int>(decks_.size()); ++index) {
             if (!decks_[index].filePreparationActive()) pollBus(decks_[index].bus(), index);
@@ -2018,6 +2097,7 @@ private:
     BgmPlayback bgm_;
     ProgramAudioOutput programAudioOutput_;
     std::atomic_int currentDeck_ = {-1};
+    bool standbyShown_ = false;
     int cueDeck_ = -1;
     bool crossfadeActive_ = false;
     int crossfadeIncomingDeck_ = -1;
@@ -2088,6 +2168,10 @@ bool DualDeckPlayer::cue(const DeckSource &source)
 {
     return impl_->cue(source);
 }
+bool DualDeckPlayer::showSilentStandby(bool enabled) { return impl_->showSilentStandby(enabled); }
+quint64 DualDeckPlayer::deckRevision() const { return impl_->deckRevision(); }
+quint64 DualDeckPlayer::renderedDeckRevision() const { return impl_->renderedDeckRevision(); }
+quint64 DualDeckPlayer::presentedDeckRevision() const { return impl_->presentedDeckRevision(); }
 bool DualDeckPlayer::clearCue() { return impl_->clearCue(); }
 DualDeckPlayer::CueStatus DualDeckPlayer::cueStatus()
 {
@@ -2128,7 +2212,11 @@ bool DualDeckPlayer::setItemVideoFadeProgress(float progress)
 
 DualDeckPlayer::ClearMediaResult DualDeckPlayer::clearMedia()
 {
-    return impl_->clearMedia();
+    return impl_->clearMedia(false);
+}
+bool DualDeckPlayer::clearToSilentStandby()
+{
+    return impl_->clearMedia(true) == ClearMediaResult::Cleared;
 }
 bool DualDeckPlayer::cueDsk(const QString &filePath, qint64 inPointMs,
                             qint64 outPointMs)

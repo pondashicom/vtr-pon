@@ -41,6 +41,7 @@ struct Inbox {
   bool active = true, overflow = false;
   QByteArray sysex;
   unsigned status = 0, remaining = 0;
+  unsigned char controller = 0;
   QList<QByteArray> messages;
   void append(const QByteArray &message) {
     if (messages.size() >= 128) { overflow = true; return; }
@@ -66,6 +67,11 @@ struct Inbox {
           remaining = byte < 0xf0 ? (((byte & 0xe0) == 0xc0) ? 1 : 2)
                       : byte == 0xf2 ? 2 : (byte == 0xf1 || byte == 0xf3) ? 1 : 0;
           continue;
+        }
+        if ((status & 0xf0) == 0xb0) {
+          if (remaining == 2) controller = byte;
+          else if (remaining == 1 && controller == 14)
+            append(QByteArray(1, char(status)) + char(controller) + char(byte));
         }
         if ((status & 0xf0) == 0xc0) append(QByteArray(1, char(status)) + char(byte));
         if (remaining && --remaining == 0) {

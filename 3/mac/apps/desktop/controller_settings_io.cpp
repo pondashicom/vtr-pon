@@ -1,7 +1,10 @@
 #include "controller_settings_io.h"
+#include "atem_connection.h"
+#include "video_output_settings.h"
 #include "controller_shortcut_settings.h"
 #include "midi_control_settings.h"
 #include "roland_switcher_profiles.h"
+#include "switcher_input_sync.h"
 
 #include <QFile>
 #include <QDir>
@@ -48,6 +51,7 @@ const QJsonObject &defaults() {
       {"video/gpuAdapterId", ""},
       {"video/softwareDecoding", false},
       {"video/programOutput4k", false},
+      {"video/programFullscreenScaling", "stretch"},
       {"virtualCamera/enabled", false},
       {"virtualCamera/returnMonitor", false},
       {"testPatterns/entries", QJsonValue(QJsonValue::Null)},
@@ -97,6 +101,7 @@ const QJsonObject &defaults() {
       {"audio/vst/master/uid", ""},
       {"switcher/rolandV8Hd/enabled", false},
       {"switcher/roland/model", "v8hd"},
+      {"switcher/timing", QJsonObject{}},
       {"switcher/roland/profiles", QJsonObject{}},
       {"switcher/rolandVr50Hd/host", ""},
       {"switcher/rolandVr50Hd/port", 8023},
@@ -109,6 +114,8 @@ const QJsonObject &defaults() {
       {"switcher/rolandV8Hd/takeOnAirWhenProgramSelected", false},
       {"switcher/rolandV8Hd/ftbFollowsProgram", false},
       {"switcher/atem/enabled", false},
+      {"switcher/atem/connectionMode", "usb"},
+      {"switcher/atem/ipAddress", ""},
       {"switcher/atem/sourceNumber", 1},
       {"switcher/atem/takeProgramWhenOnAir", false},
       {"switcher/atem/takeOnAirWhenProgramSelected", false},
@@ -167,10 +174,20 @@ bool valid(const QJsonObject &values) {
         !QRegularExpression(QStringLiteral("^decklink://-?[0-9]+/[0-9]+/[0-9]+/0$")).match(it.value().toString()).hasMatch()) return false;
     if (it.key() == QLatin1StringView("appearance/controllerSkin") &&
         !QStringList{"hardware", "material-dark", "vtr-pon-clasic"}.contains(it.value().toString())) return false;
+    if (it.key() == QLatin1StringView("video/programFullscreenScaling") &&
+        !QStringList{"stretch", "fit"}.contains(it.value().toString())) return false;
     if (it.key() == QLatin1StringView("ui/language") &&
         !QStringList{"en", "ja"}.contains(it.value().toString())) return false;
     if (it.key() == QLatin1StringView("switcher/roland/model") &&
         !vtrpon::isRolandSwitcherModel(it.value().toString())) return false;
+    if (it.key() == QLatin1StringView("switcher/timing")) {
+      const auto profiles = it.value().toObject();
+      for (auto entry = profiles.begin(); entry != profiles.end(); ++entry) {
+        if (entry.key() != "atem" && !vtrpon::isRolandSwitcherModel(entry.key())) return false;
+        const auto timing = vtrpon::SwitcherTiming::fromMap(entry.value().toObject().toVariantMap());
+        if (QJsonObject::fromVariantMap(timing.toMap()) != entry.value().toObject()) return false;
+      }
+    }
     if (it.key() == QLatin1StringView("switcher/roland/profiles") &&
         !vtrpon::validRolandProfilesJson(it.value().toObject())) return false;
     if (it.key() == QLatin1StringView("switcher/rolandVr50Hd/host") &&
@@ -199,6 +216,11 @@ bool valid(const QJsonObject &values) {
   }
   if (values.value("operatorMonitor/timerWarning2Minutes").toInt(1) >
       values.value("operatorMonitor/timerWarning1Minutes").toInt(2)) return false;
+  const vtrpon::AtemConnection atem{
+      values.value("switcher/atem/connectionMode").toString("usb"),
+      values.value("switcher/atem/ipAddress").toString()};
+  if (!atem.valid() || (!atem.ipAddress.isEmpty() &&
+                        !values.contains("switcher/atem/connectionMode"))) return false;
   return !(values.value("switcher/atem/enabled").toBool() &&
            values.value("switcher/rolandV8Hd/enabled").toBool());
 }
@@ -255,7 +277,10 @@ bool replaceControllerSettings(QSettings &settings, const QJsonObject &values) {
     } else settings.setValue(it.key(), it.value().toVariant());
   }
   settings.sync();
-  if (settings.status() == QSettings::NoError) return true;
+  if (settings.status() == QSettings::NoError) {
+    notifyProgramFullscreenScaling(loadProgramFullscreenScaling(settings));
+    return true;
+  }
   removePreferences();
   for (auto it = previous.begin(); it != previous.end(); ++it) settings.setValue(it.key(), it.value());
   settings.sync();

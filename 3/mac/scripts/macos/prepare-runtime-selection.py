@@ -42,6 +42,27 @@ def main():
         parser.error('work must be a build subdirectory outside app/framework bundles')
     gst_record=json.loads((work/'gst-libav-lgpl/build-record.json').read_text())
     assert gst_record['source_sha256']==policy['gstLibavBuild']['sourceSha256']
+    # Validate inputs before replacing an existing staged runtime. Source build
+    # trees may have been archived since the previous release.
+    required=[prefix/'share/qt/plugins'/name for name in policy['qtPlugins']]
+    required += [prefix/'opt/gstreamer/libexec/gstreamer-1.0/gst-plugin-scanner',
+                 work/'source/ffmpeg-8.1/COPYING.LGPLv2.1',
+                 work/'source/ffmpeg-8.1/LICENSE.md',
+                 work/'source/gst-libav-1.28.1/COPYING']
+    for name in policy['gstreamerPlugins']:
+        plugin=plugins[name]
+        assert plugin['version']==policy.get('pluginVersionOverrides',{}).get(name,policy['gstreamerVersion']),plugin
+        assert plugin['license'] in ['LGPL','BSD','MIT/X11','MPL','MPL-2.0'],plugin
+        assert name not in policy['forbiddenPluginNames']
+        required.append(work/'gst-libav-lgpl/install/lib/gstreamer-1.0/libgstlibav.dylib'
+                        if name=='libav' else Path(plugin['filename']).resolve())
+    required += [work/'ffmpeg-lgpl/install/lib'/name for name in ffmpeg_record['libraries']]
+    missing=[str(path) for path in required if not path.is_file()]
+    if missing:
+        raise RuntimeError('Missing runtime inputs; existing stage preserved:\n'+'\n'.join(missing))
+    assert digest(work/'gst-libav-lgpl/install/lib/gstreamer-1.0/libgstlibav.dylib')==gst_record['plugin_sha256']
+    for name,checksum in ffmpeg_record['libraries'].items():
+        assert digest(work/'ffmpeg-lgpl/install/lib'/name)==checksum,name
     runtime=work/'runtime'
     if runtime.exists():
         marker=runtime/'.selection-stage'

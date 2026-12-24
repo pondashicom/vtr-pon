@@ -75,6 +75,7 @@ public slots:
   void setEndCrossfade(bool enabled, qint64 durationMs);
   void setNominalVolume(int volumeTenthsDb);
   void setNominalDelayFrames(int frames);
+  void setVideoFraming(VideoFraming framing);
   void setNominalEq(int lowTenthsDb, int midTenthsDb, int highTenthsDb);
   void seek(qint64 positionMs);
   void stepFrames(int frameCount);

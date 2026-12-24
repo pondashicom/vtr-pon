@@ -1,6 +1,7 @@
 #pragma once
 
 #include "video_frame_capture.h"
+#include "video_aspect_mode.h"
 
 #include <QColor>
 
@@ -48,13 +49,13 @@ public:
     enum class ProgramFrameRestoreStatus { Ready, Loading, Error };
     struct DeckSource {
         enum class Type { File, Uvc, PowerPoint, Pdf };
-
         Type type = Type::File;
         QString locator;
         QString audioDeviceId;
         qint64 inPointMs = 0;
         qint64 outPointMs = -1;
         double playbackRate = 1.0;
+        VideoFraming framing;
     };
 
     DualDeckPlayer(QWidget *videoWindow, QWidget *monitorWindow,
@@ -75,6 +76,10 @@ public:
     void refreshWindowHandles();
 
     bool cue(const DeckSource &source);
+    bool showSilentStandby(bool enabled);
+    quint64 deckRevision() const;
+    quint64 renderedDeckRevision() const;
+    quint64 presentedDeckRevision() const;
     bool clearCue();
     CueStatus cueStatus();
     QString cueErrorDetail() const;
@@ -88,6 +93,7 @@ public:
     bool setCrossfadeProgress(float progress);
     bool setItemVideoFadeProgress(float progress);
     ClearMediaResult clearMedia();
+    bool clearToSilentStandby();
 
     bool cueDsk(const QString &filePath, qint64 inPointMs = 0,
                 qint64 outPointMs = -1);

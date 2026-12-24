@@ -57,16 +57,20 @@ AudioOutputCoordinator::AudioOutputCoordinator(
 
 void AudioOutputCoordinator::applySavedSettings() {
   cancelPflRequest();
+  programRetry_ = {};
+  pendingProgramAudioError_.reset();
   programController_->requestProgramOutputDevice(
       vtrpon::savedProgramOutputDeviceId());
   editController_->setPflOutputDeviceId(vtrpon::savedEditPflOutputDeviceId());
   audioOutputMonitor_->refresh();
 }
 
-void AudioOutputCoordinator::programOutputSelectionChanged(const QString &id) {
-  cancelPflRequest();
+void AudioOutputCoordinator::programOutputSelectionChanged(const QString &id, bool retry) {
+  if (!retry) cancelPflRequest();
+  programRetry_ = {};
+  pendingProgramAudioError_.reset();
   programController_->requestProgramOutputDevice(id);
-  showAudioOutputSelectionChanged(true, id);
+  if (!retry) showAudioOutputSelectionChanged(true, id);
 }
 
 void AudioOutputCoordinator::pflOutputSelectionChanged(const QString &id) {
@@ -122,7 +126,10 @@ void AudioOutputCoordinator::audioOutputsRefreshed(bool success) {
     return;
   const auto pflError = pendingPflError_;
   pendingPflError_.reset();
-  const auto audioError = pendingProgramAudioError_;
+  auto programId = vtrpon::savedProgramOutputDeviceId();
+  // A delayed failure on the old route must not overwrite a newer selection.
+  const auto audioError = pendingProgramAudioDevice_.compare(programId, Qt::CaseInsensitive) == 0
+      ? pendingProgramAudioError_ : std::nullopt;
   pendingProgramAudioError_.reset();
   const auto requestedPfl = pendingPflDevice_;
   pendingPflDevice_.reset();
@@ -142,19 +149,12 @@ void AudioOutputCoordinator::audioOutputsRefreshed(bool success) {
     }
     return; // Enumeration failures are not proof that a device was removed.
   }
-  auto programId = vtrpon::savedProgramOutputDeviceId();
   const auto pflId = vtrpon::savedEditPflOutputDeviceId();
   const auto missing = vtrpon::missingAudioOutputs(
       audioOutputMonitor_->devices(), audioOutputMonitor_->defaultDeviceId(),
       programId, pflId);
   bool programMissing = missing.program;
   const bool pflMissing = missing.pfl || (requestedPfl && pflId.isEmpty());
-  bool failedProgramDeviceMissing =
-      audioError &&
-      vtrpon::missingAudioOutputs(audioOutputMonitor_->devices(),
-                                  audioOutputMonitor_->defaultDeviceId(),
-                                  pendingProgramAudioDevice_, {})
-          .program;
   bool programFallback = false;
   const bool defaultAvailable =
       !vtrpon::missingAudioOutputs(audioOutputMonitor_->devices(),
@@ -162,12 +162,11 @@ void AudioOutputCoordinator::audioOutputsRefreshed(bool success) {
                                    {})
            .program;
   if (vtrpon::savedUseDefaultAudioOutputWhenMissing() && defaultAvailable) {
-    if ((programMissing || failedProgramDeviceMissing) &&
-        vtrpon::saveProgramOutputDeviceId({})) {
+    if (programMissing && vtrpon::saveProgramOutputDeviceId({})) {
       programId.clear();
+      programRetry_ = {};
       programController_->requestProgramOutputDevice({});
       programMissing = false;
-      failedProgramDeviceMissing = false;
       programFallback = true;
       userInfoCenter_->showSuccess(
           QStringLiteral("PROGRAM"),
@@ -188,14 +187,13 @@ void AudioOutputCoordinator::audioOutputsRefreshed(bool success) {
   if (programFallback && sameDevice) editController_->setPflEnabled(false);
   const auto programKey = QStringLiteral("PROGRAM:") + programId.toLower();
   const auto pflKey = QStringLiteral("PFL:") + pflId.toLower();
-  if (!programMissing && missingAudioOutputs_.contains(programKey)) {
+  const bool reconnected = !programMissing && missingAudioOutputs_.contains(programKey);
+  if (reconnected) {
     // Retry the same configured endpoint on reconnection, without requiring
     // OFF AIR. The failed audio graph is independent of video playback.
     programController_->requestProgramOutputDevice(programId);
   }
-  const bool warnProgram =
-      failedProgramDeviceMissing ||
-      (programMissing && !missingAudioOutputs_.contains(programKey));
+  const bool warnProgram = programMissing && (audioError || !missingAudioOutputs_.contains(programKey));
   const bool warnPfl = pflMissing && (!missingAudioOutputs_.contains(pflKey) ||
                                       (requestedPfl && *requestedPfl == pflId));
   missingAudioOutputs_.clear();
@@ -228,20 +226,23 @@ void AudioOutputCoordinator::audioOutputsRefreshed(bool success) {
   if (pflError && !pflMissing)
     userInfoCenter_->showAudioOutputWarning(
         vtrpon::LocalizedText::fromRaw(*pflError));
-  const bool outputFailed =
-      !programController_->programAudioOutputReady() &&
-      programController_->programOutputDeviceStatusKey() ==
-          QStringLiteral("settings.output.failed");
+  const bool ready = programController_->programAudioOutputReady();
+  const bool outputFailed = !ready && programController_->programOutputDeviceStatusKey() ==
+      QStringLiteral("settings.output.failed");
   const QString failedKey =
       outputFailed ? programId.toLower() + QStringLiteral(":failed")
                    : QString();
-  if (!programMissing && !failedProgramDeviceMissing && !programFallback &&
+  if (!programMissing && !programFallback &&
       (audioError || (outputFailed && failedKey != lastAudioOutputFailure_))) {
     userInfoCenter_->showAudioOutputWarning(
         vtrpon::LocalizedText("audio.output.unavailable"),
         audioError.value_or(QString()));
   }
-  lastAudioOutputFailure_ = failedKey;
+  if (ready || programMissing || outputFailed) lastAudioOutputFailure_ = failedKey;
+  const auto endpoint = programId.isEmpty() ? audioOutputMonitor_->defaultDeviceId() : programId;
+  if (programRetry_.due(programMissing ? QString() : endpoint, ready, outputFailed)) {
+    programController_->requestProgramOutputDevice(programId);
+  }
 }
 
 void AudioOutputCoordinator::showAudioOutputSelectionChanged(

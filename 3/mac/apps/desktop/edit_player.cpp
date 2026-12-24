@@ -1,4 +1,6 @@
 #include "edit_player.h"
+#include "gst_video_aspect.h"
+#include <optional>
 #include "gst_frame_capture.h"
 #include "audio_delay.h"
 #include "audio_effects.h"
@@ -283,7 +285,7 @@ public:
                        | kPlayFlagDeinterlace
                        | kPlayFlagSoftColorBalance);
         g_object_set(playbin_,
-                     "flags", playFlags,
+                     "flags", playFlags | vtrpon::kPlayNativeVideo,
                      "video-sink", videoOutput,
                      "audio-sink", audioOutput,
                      nullptr);
@@ -348,7 +350,7 @@ public:
     bool isAvailable() const { return available_ && !shuttingDown_; }
     bool mediaOffline() const { return mediaOffline_; }
     bool hasMedia() const { return isAvailable() && hasMedia_ && !stopJob_ && !preparation_; }
-    bool isBusy() const { return (stopJob_ && !stopJob_->done()) || preparation_ || !pendingLoad_.isEmpty(); }
+    bool isBusy() const { return (stopJob_ && !stopJob_->done()) || preparation_ || pendingLoad_.has_value(); }
     bool isPlaying() const
     {
         if (!hasMedia()) {
@@ -389,7 +391,7 @@ public:
         scanActive_ = false;
         scanStartPositionMs_ = 0;
         detachCallbacks();
-        pendingLoad_.clear();
+        pendingLoad_.reset();
         if (!stopJob_) stopJob_ = AsyncPipelineStop::start(playbin_, {},
             AsyncFilePreparation::retire(std::exchange(preparation_, {})));
         resetAudioLevel();
@@ -403,17 +405,17 @@ public:
         shutdownConfirmed_ = shutdownComplete() && stopJob_->succeeded();
     }
 
-    bool load(const QString &filePath)
+    bool load(const QString &filePath, VideoFraming framing)
     {
         if (!isAvailable()) {
             return false;
         }
-        if (filePath.isEmpty()) return false;
+        if (filePath.isEmpty() || !framing.valid()) return false;
         const QFileInfo fileInfo(filePath);
         if (stopJob_ && stopJob_->done() && !stopJob_->succeeded()) return false;
         pendingEvent_ = Event::None;
         pendingEventDetail_.clear();
-        pendingLoad_ = fileInfo.absoluteFilePath();
+        pendingLoad_ = PendingLoad{fileInfo.absoluteFilePath(), framing};
         mediaOffline_ = false;
         preparationDeadline_.setRemainingTime(AsyncFilePreparation::timeoutMs);
         beginUnload();
@@ -444,7 +446,7 @@ public:
         if (!stopJob_) return true;
         if (!stopJob_->done()) return false;
         if (!stopJob_->succeeded()) {
-            pendingLoad_.clear();
+            pendingLoad_.reset();
             setEvent(Event::Error, QStringLiteral("Could not stop the EDIT pipeline."));
             return false;
         }
@@ -456,7 +458,7 @@ public:
     bool unload()
     {
         mediaOffline_ = false;
-        pendingLoad_.clear();
+        pendingLoad_.reset();
         if (!isAvailable()) return false;
         if (!stopJob_ && !hasMedia_ && !preparation_) return true;
         beginUnload();
@@ -466,14 +468,22 @@ public:
     void completePendingLoad()
     {
         if (!finishUnload()) {
-            if (!pendingLoad_.isEmpty() && preparationDeadline_.hasExpired()) {
-                pendingLoad_.clear();
+            if (pendingLoad_.has_value() && preparationDeadline_.hasExpired()) {
+                pendingLoad_.reset();
                 setEvent(Event::Error, QStringLiteral("The previous EDIT source is still stopping."));
             }
             return;
         }
-        if (!pendingLoad_.isEmpty()) {
-            preparation_ = AsyncFilePreparation::start(playbin_, {std::exchange(pendingLoad_, {})},
+        if (pendingLoad_) {
+            // The old item is stopped. Pair the latest path and framing even
+            // when several selections arrived while unloading.
+            const auto next = std::exchange(pendingLoad_, std::nullopt);
+            if (!vtrpon::applyVideoFraming(playbin_, next->framing, 1280, 720)) {
+                setEvent(Event::Error, QStringLiteral("Could not configure the EDIT video framing."));
+                return;
+            }
+            framing_ = next->framing;
+            preparation_ = AsyncFilePreparation::start(playbin_, {next->path},
                 static_cast<int>(preparationDeadline_.remainingTime()));
         }
         if (!preparation_) return;
@@ -772,6 +782,29 @@ public:
         return true;
     }
 
+    bool setVideoFraming(VideoFraming framing)
+    {
+        if (!hasMedia() || !framing.valid()) return false;
+        if (framing == framing_) return true;
+        // Immediately after pause() the pipeline can still report PLAYING.
+        // Use its requested state: no new frame is guaranteed after PAUSED.
+        GstState current = GST_STATE_VOID_PENDING;
+        GstState pending = GST_STATE_VOID_PENDING;
+        if (gst_element_get_state(playbin_, &current, &pending, 0) == GST_STATE_CHANGE_FAILURE)
+            return false;
+        const auto target = pending == GST_STATE_VOID_PENDING ? current : pending;
+        const bool redraw = target == GST_STATE_PAUSED && !scanActive_;
+        const qint64 position = redraw ? positionMs() : 0;
+        if (position < 0 || !vtrpon::applyVideoFraming(playbin_, framing, 1280, 720)) return false;
+        if (redraw && !seekAccurate(position)) {
+            // Keep the last committed framing, so a later request can retry.
+            vtrpon::applyVideoFraming(playbin_, framing_, 1280, 720);
+            return false;
+        }
+        framing_ = framing;
+        return true;
+    }
+
     bool setNominalVolume(double linearGain)
     {
         if (stopJob_ || !nominalAudioVolumeElement_ || !std::isfinite(linearGain)
@@ -907,6 +940,10 @@ public:
 private:
     GstElement *makeVideoOutput()
     {
+        if (!hasElementFactory("aspectratiocrop") || !hasElementFactory("videoconvert")) {
+            qWarning() << "EDIT requires the GStreamer aspectratiocrop and videoconvert elements";
+            return nullptr;
+        }
         const bool useD3d11 = hasElementFactory("d3d11compositor")
             && hasElementFactory("d3d11convert")
             && hasElementFactory("d3d11upload")
@@ -921,16 +958,23 @@ private:
                 "max-size-bytes=0 max-size-time=0 "
                 "queue name=edit-video-input max-size-buffers=1 "
                 "max-size-bytes=0 max-size-time=0 ! "
+                "videoconvert ! "
+                "aspectratiocrop name=aspect-crop aspect-ratio=0/1 ! "
                 "d3d11upload ! "
-                "d3d11convert add-borders=true ! "
+                "d3d11convert name=aspect-scale add-borders=true ! "
                 "video/x-raw(memory:D3D11Memory),width=1280,height=720,"
                 "pixel-aspect-ratio=1/1,format=BGRA ! "
                 "edit-video-compositor.sink_0")
             : QStringLiteral(
                 "queue name=edit-video-input max-size-buffers=2 "
-                "max-size-bytes=0 max-size-time=0 leaky=downstream ! "
-                "videoscale add-borders=true ! "
-                "video/x-raw,width=1280,height=720,pixel-aspect-ratio=1/1 ! "
+                // File decoding must not skip ahead to a future timestamp while
+                // the display waits. Keep framing changes within this bounded
+                // queue; the EDIT sink still drops late frames through QoS.
+                "max-size-bytes=0 max-size-time=0 ! "
+                "videoconvert ! "
+                "aspectratiocrop name=aspect-crop aspect-ratio=0/1 ! "
+                "videoscale name=aspect-scale add-borders=true ! "
+                "video/x-raw,width=1280,height=720,pixel-aspect-ratio=1/1,format=BGRA ! "
                 "autovideosink name=edit-video-sink");
 
         GError *parseError = nullptr;
@@ -1199,7 +1243,11 @@ private:
     std::shared_ptr<AsyncFilePreparation> preparation_;
     QDeadlineTimer preparationDeadline_{QDeadlineTimer::Forever};
     bool mediaOffline_ = false;
-    QString pendingLoad_;
+    struct PendingLoad {
+        QString path;
+        VideoFraming framing;
+    };
+    std::optional<PendingLoad> pendingLoad_;
     GstElement *playbin_ = nullptr;
     std::shared_ptr<EditPflFeed> pflFeed_ = std::make_shared<EditPflFeed>();
     GstPad *pflPad_ = nullptr;
@@ -1227,6 +1275,7 @@ private:
     mutable qint64 mediaDurationMs_ = -1;
     bool scanActive_ = false;
     qint64 scanStartPositionMs_ = 0;
+    VideoFraming framing_;
 };
 
 EditPlayer::EditPlayer(QWidget *videoWindow)
@@ -1258,7 +1307,10 @@ bool EditPlayer::hasMedia() const { return impl_->hasMedia(); }
 bool EditPlayer::isPlaying() const { return impl_->isPlaying(); }
 void EditPlayer::shutdown() { impl_->shutdown(); }
 void EditPlayer::refreshWindowHandle() { impl_->refreshWindowHandle(); }
-bool EditPlayer::load(const QString &filePath) { return impl_->load(filePath); }
+bool EditPlayer::load(const QString &filePath, VideoFraming framing)
+{
+    return impl_->load(filePath, framing);
+}
 bool EditPlayer::unload() { return impl_->unload(); }
 bool EditPlayer::play() { return impl_->play(); }
 bool EditPlayer::pause() { return impl_->pause(); }
@@ -1290,6 +1342,8 @@ bool EditPlayer::setNominalEq(double lowDb, double midDb, double highDb)
 {
     return impl_->setNominalEq(lowDb, midDb, highDb);
 }
+
+bool EditPlayer::setVideoFraming(VideoFraming framing) { return impl_->setVideoFraming(framing); }
 
 bool EditPlayer::setNominalVolume(double linearGain)
 {

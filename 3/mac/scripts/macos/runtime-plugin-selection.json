@@ -25,6 +25,7 @@
     "level",
     "volume",
     "videoconvertscale",
+    "videocrop",
     "videorate",
     "deinterlace",
     "imagefreeze",

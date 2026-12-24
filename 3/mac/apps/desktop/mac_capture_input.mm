@@ -312,8 +312,13 @@ void mac_audio_source_init(MacAudioSource *self) {
 QList<UvcDevice> vtrpon::macCameraDevices(QString *error) {
     @autoreleasepool {
         if (error) *error = authorizationError(AVMediaTypeVideo, false);
+        NSArray<AVCaptureDevice *> *devices = cameras();
+        if (!devices) {
+            if (error && error->isEmpty()) *error = QStringLiteral("Could not enumerate Mac cameras.");
+            return {};
+        }
         QList<UvcDevice> result;
-        for (AVCaptureDevice *device in cameras()) {
+        for (AVCaptureDevice *device in devices) {
             const auto path = macCameraPath(fromNative(device.uniqueID));
             if (device.connected && vtrpon::uvcInputAllowed(path)) result.append({fromNative(device.localizedName), path});
         }
