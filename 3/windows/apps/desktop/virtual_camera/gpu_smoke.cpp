@@ -10,6 +10,129 @@ namespace vtrpon {
 struct VirtualCameraOutputTestAccess {
     static auto& impl(VirtualCameraOutput& output) { return *output.impl_; }
 };
+
+template<class Predicate>
+bool waitUntil(Predicate ready, ULONGLONG timeout=2000) {
+    const auto end=GetTickCount64()+timeout;
+    do {
+        if(ready()) return true;
+        Sleep(2);
+    } while(GetTickCount64()<end);
+    return false;
+}
+
+bool testStartRecovery() {
+    const HRESULT resources=HRESULT_FROM_WIN32(ERROR_NO_SYSTEM_RESOURCES);
+    const auto usb=QStringLiteral("\\\\?\\USB#physical");
+    const auto own=QStringLiteral("self-camera-recovered");
+    const RetrySchedule fast{{10ms,20ms,30ms},10ms};
+    auto stateIs=[](const char *id) {
+        std::lock_guard lock(statusMutex);
+        return statusTextId && std::strcmp(statusTextId,id)==0;
+    };
+    if(!setVirtualCameraEnabled(true)) return false;
+    {
+        UvcSelfCameraRegistration guard;
+        int calls=0;
+        bool guarded=true;
+        runCamera({},guard,[&]() -> StartResult {
+            ++calls;
+            guarded &= !uvcInputAllowed(own) && (uvcInputAllowed(usb)==(calls!=1));
+            if(calls==1) return {resources,"MFCreateVirtualCamera"};
+            if(calls==2) return {E_OUTOFMEMORY,"IMFVirtualCamera::Start"};
+            guard.finish(own);
+            return {};
+        },[] { return 10; },fast);
+        if(!guarded || calls!=3 || uvcInputAllowed(own.toUpper()) || !uvcInputAllowed(usb)) return false;
+    }
+    {
+        UvcSelfCameraRegistration guard;
+        int calls=0;
+        runCamera({},guard,[&]() -> StartResult {
+            ++calls;
+            return {E_ACCESSDENIED,"MFCreateVirtualCamera"};
+        },[] { return 10; },fast);
+        if(calls!=1 || !virtualCameraStatus().contains("0x80070005") || !uvcInputAllowed(usb)) return false;
+    }
+    {
+        UvcSelfCameraRegistration guard;
+        std::atomic_int calls=0, pid=10, probes=0;
+        std::jthread worker([&](std::stop_token stop) {
+            runCamera(stop,guard,[&]() -> StartResult {
+                if(++calls==6) return {};
+                return {resources,"IMFVirtualCamera::Start"};
+            },[&] { ++probes; return pid.load(); },fast);
+        });
+        if(!waitUntil([&] { return probes>=7; }) || calls!=4 ||
+           !stateIs("virtual_camera.waiting") || !uvcInputAllowed("unrelated") || shared.loadForControl()) return false;
+        pid=0; // No running service is not evidence of a new one.
+        const auto previous=probes.load();
+        if(!waitUntil([&] { return probes>previous+2; }) || calls!=4) return false;
+        pid=11;
+        if(!waitUntil([&] { return calls==5; })) return false;
+        const auto afterRestart=probes.load();
+        reloadVirtualCameraEnabled(); // Reloading unchanged settings must not replenish retries.
+        if(!waitUntil([&] { return probes>afterRestart+3; }) || calls!=5) return false;
+        if(!setVirtualCameraEnabled(false) || !setVirtualCameraEnabled(true) ||
+           !waitUntil([&] { return calls==6; })) return false;
+    }
+    {
+        UvcSelfCameraRegistration guard;
+        std::atomic_int calls=0;
+        std::jthread worker([&](std::stop_token stop) {
+            runCamera(stop,guard,[&]() -> StartResult {
+                ++calls;
+                return {E_OUTOFMEMORY,"GetAllocatedString"};
+            },[] { return 0; });
+        });
+        if(!waitUntil([&] { return calls==1 && stateIs("virtual_camera.retrying"); }) ||
+           !setVirtualCameraEnabled(false) ||
+           !waitUntil([&] { return stateIs("virtual_camera.retry_on_enable"); }) ||
+           !uvcInputAllowed("other") || !setVirtualCameraEnabled(true) ||
+           !waitUntil([&] { return calls==2 && stateIs("virtual_camera.retrying"); })) return false;
+        const auto start=GetTickCount64();
+        worker.request_stop();
+        worker.join();
+        if(GetTickCount64()-start>1000 || calls!=2 || !uvcInputAllowed(usb)) return false;
+    }
+    std::puts("PASS: resource retries, input guard, service change, manual retry, access denial and cancellation");
+    return setVirtualCameraEnabled(false);
+}
+
+// Opt-in only. Exercise the real producer lock, MF object cleanup and OS device
+// after a single injected Start failure. Never forward a physical camera.
+int testInstalledOutput(bool injectFailure) {
+    if(!setVirtualCameraReturnMonitor(true) || !setVirtualCameraEnabled(true)) return 1;
+    if(injectFailure) nextStartFailure=HRESULT_FROM_WIN32(ERROR_NO_SYSTEM_RESOURCES);
+    VirtualCameraRuntime runtime;
+    if(!waitUntil([] {
+        auto mapping=shared.loadForControl();
+        return mapping && vcam::read(mapping->data->live);
+    },12000) || nextStartFailure!=S_OK) {
+        std::printf("FAIL installed camera: %s\n",virtualCameraStatus().toUtf8().constData());
+        return 1;
+    }
+    QString link;
+    {
+        auto &state=uvcInputGuardDetail::state();
+        std::lock_guard lock(state.mutex);
+        if(!state.ownDevicePaths.isEmpty()) link=state.ownDevicePaths.constLast();
+    }
+    if(link.isEmpty() || uvcInputAllowed(link.toUpper()) || !uvcInputAllowed("physical")) return 1;
+    std::puts("CAMERA_DEVICE_READY"); std::fflush(stdout);
+    QImage green(1920,1080,QImage::Format_RGB32);
+    green.fill(Qt::green);
+    VirtualCameraOutput output;
+    const auto end=GetTickCount64()+8000;
+    while(GetTickCount64()<end) {
+        output.publishReturnMonitor(green);
+        Sleep(10);
+    }
+    auto mapping=shared.loadForControl();
+    if(!mapping || vcam::read(mapping->data->latest)<0) return 1;
+    std::puts("PASS: camera published a synthetic green frame");
+    return 0;
+}
 }
 
 int main(int argc,char** argv) {
@@ -17,6 +140,9 @@ int main(int argc,char** argv) {
     QTemporaryDir settingsDirectory;
     if (!settingsDirectory.isValid()) return 1;
     app.setProperty("vtrpon.settingsFile", settingsDirectory.filePath("settings.ini"));
+    const bool recover=app.arguments().contains(QStringLiteral("--recover-device"));
+    if(recover || app.arguments().contains(QStringLiteral("--green-device")))
+        return vtrpon::testInstalledOutput(recover);
     if(app.arguments().contains(QStringLiteral("--identity"))) {
         vtrpon::VirtualCameraRuntime runtime;
         const auto deadline=GetTickCount64()+15000;
@@ -40,6 +166,10 @@ int main(int argc,char** argv) {
         }
         std::printf("PASS Windows-created camera is blocked as UVC input: %s\n",ownPath.toUtf8().constData());
         return 0;
+    }
+    if(!vtrpon::testStartRecovery()) {
+        std::puts("FAIL: virtual camera startup recovery");
+        return 1;
     }
     TestMapping memory;
     auto* s=memory.mapping->data;

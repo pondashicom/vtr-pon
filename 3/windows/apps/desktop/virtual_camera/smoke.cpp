@@ -13,13 +13,14 @@ using namespace vtrpon::vcam;
 #define CHECK(call) do {HRESULT hr_=(call); if(FAILED(hr_)) { std::printf("FAIL line %d: %s = %08lx\n",__LINE__,#call,hr_); return 1; }}while(false)
 
 int wmain(int argc,wchar_t** argv) {
-    if(argc!=2) { std::puts("Usage: virtual-camera-smoke path-to-DLL | --device"); return 2; }
+    if(argc!=2) { std::puts("Usage: virtual-camera-smoke path-to-DLL | --device | --device-green"); return 2; }
+    const bool expectGreen=std::wstring(argv[1])==L"--device-green";
     CHECK(CoInitializeEx(nullptr,COINIT_MULTITHREADED));
     CHECK(MFStartup(MF_VERSION));
     HMODULE dll=nullptr;
     ComPtr<IMFActivate> activate;
     ComPtr<IMFMediaSource> source;
-    if(std::wstring(argv[1])==L"--device") {
+    if(expectGreen || std::wstring(argv[1])==L"--device") {
         ComPtr<IMFAttributes> attributes;
         CHECK(MFCreateAttributes(&attributes,1));
         CHECK(attributes->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID));
@@ -55,6 +56,19 @@ int wmain(int argc,wchar_t** argv) {
         ComPtr<IMFMediaBuffer> buffer; CHECK(sample->ConvertToContiguousBuffer(&buffer));
         BYTE* pixels=nullptr; DWORD length=0; CHECK(buffer->Lock(&pixels,nullptr,&length));
         if(length!=bytes) { buffer->Unlock(); std::printf("FAIL: sample size %lu\n",length); return 1; }
+        if(expectGreen) {
+            // The first requests can precede the producer's first GPU readback.
+            // Require three consecutive green BT.709 limited-range NV12 frames.
+            const int y=pixels[height/2*width+width/2];
+            const int u=pixels[height*width+height/4*width+width/2];
+            const int v=pixels[height*width+height/4*width+width/2+1];
+            std::printf("frame %d: center YUV=%d,%d,%d\n",attempt,y,u,v);
+            if(std::abs(y-173)>4 || std::abs(u-42)>4 || std::abs(v-26)>4) {
+                received=0;
+                buffer->Unlock();
+                continue;
+            }
+        }
         const auto bright=std::count_if(pixels,pixels+width*height,[](BYTE p){return p>128;});
         std::printf("sample %d: %lu bytes, time=%lld, bright pixels=%lld\n",received,length,time,static_cast<long long>(bright));
         if(dll && (pixels[0]!=16 || bright>15000 || pixels[width*height]!=128)) {
@@ -63,7 +77,7 @@ int wmain(int argc,wchar_t** argv) {
         buffer->Unlock();
         ++received;
     }
-    if(received!=3) { std::puts("FAIL: camera returned only stream ticks"); return 1; }
+    if(received!=3) { std::puts("FAIL: did not receive three expected frames"); return 1; }
     reader.Reset(); source->Shutdown(); source.Reset(); activate->ShutdownObject(); activate.Reset();
     // Exercise transport acceptance gates independently of camera installation.
     TestMapping fixture;
