@@ -1,6 +1,8 @@
 # Windows release notes
 
-## Unreleased — Picture and aspect ratio controls
+## VTR-PON 3.0.0-beta.4 — 2026-12-24
+
+### Picture and aspect ratio controls
 
 - In Settings → Video Output, select **Keep 16:9 (black bars)** to center the
   fullscreen ON AIR picture on a 16:10, 4:3 or ultrawide display. Stretch
@@ -21,7 +23,22 @@
   in [#1](https://github.com/pondashicom/vtr-pon/issues/1) and
   [#2](https://github.com/pondashicom/vtr-pon/issues/2).
 
-## Unreleased — VR-50HD MK II LAN recovery (2026-11-26)
+### Switchers, cameras and audio
+
+- Roland and ATEM users can optionally stop playback when switching away
+  and show the next prepared video or still at its In point without item
+  audio. This picture also reaches connected outputs. Leave the option off
+  to continue playback. Switching can also wait for video output.
+- ATEM can connect over LAN using an IPv4 address with a compatible add-on
+  that reports the connected address. USB remains the default.
+- Share webcam capture between thumbnails and playback. Retry unavailable
+  cameras and release unused sessions, including after playlist restores.
+- Improve virtual camera registration during upgrades and handle a busy
+  camera service on startup. Follow any restart prompt from the installer.
+- Improve audio device switching and recovery after a failed connection.
+  Reduce audio interruptions under CPU load.
+
+### VR-50HD MK II LAN recovery
 
 - Wait for initial Telnet negotiation, retry the version query on the same TCP
   connection within a bounded startup period, and add CRLF on retries for peers
@@ -40,8 +57,7 @@ Eight related Windows tests passed. The normal application also connected to a
 loopback peer combining SGA, line buffering and split old responses, saved a JSON
 report, and sent operator-requested FTB ON/OFF. Physical VR-50HD MK II operation
 has not been verified, and the original reported VER timeout's direct cause is
-not confirmed. These are source changes; existing installer and ZIP downloads
-have not been replaced.
+not confirmed.
 
 ## VTR-PON 3.0.0-beta.3 — distribution candidate (2026-11-05)
 

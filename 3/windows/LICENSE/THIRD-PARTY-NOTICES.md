@@ -1,6 +1,6 @@
 # Windows 版の第三者通知
 
-対象は VTR-PON 3.0.0-beta.3 の Windows x64 配布構成です。第三者バイナリ 114 ファイル（GStreamer プラグイン 39 個を含む）のパス・SHA-256・ライセンス・原文への対応は [third-party-components.json](third-party-components.json) に記録しています。版やファイルが変わる場合には通知も更新します。
+対象は VTR-PON 3.0.0-beta.4 の Windows x64 配布構成です。第三者バイナリ 114 ファイル（GStreamer プラグイン 39 個を含む）のパス・SHA-256・ライセンス・原文への対応は [third-party-components.json](third-party-components.json) に記録しています。版やファイルが変わる場合には通知も更新します。
 
 自作部分の MPL-2.0 / MIT / CC0-1.0 は [README.md](README.md) の範囲に適用します。以下のコードには各権利者の条件を適用します。著作権表示・免責・許諾文の原文は `third-party/` に収録し、出典とハッシュは [notice-provenance.json](third-party/notice-provenance.json) に記録しています。
 
