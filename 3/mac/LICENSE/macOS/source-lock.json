@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "applicationSourceCommit": "2eb7875296f574cb5cb8bcbbaa686c7328589817",
+  "applicationSourceCommit": "b63140a1e9d308799604aa425be8811b52b1afd0",
   "publicSourceBaseUrl": null,
   "distributionMode": "Deliver the complete source sidecar with the binary; public hosting not configured",
   "components": [
@@ -23,8 +23,9 @@
       "recipe": "recipes/brotli/brotli.rb",
       "recipeSha256": "2d0050036dfa720d8357fa8d7ddcbb2abb88cdc79f34b438a1f10dd4e1c72366",
       "receipt": "recipes/brotli/INSTALL_RECEIPT.json",
-      "receiptSha256": "3699ff172eca1a366fc99096d8e99852a80d113df5bc85319f029607b96a7013",
-      "formulaLicenseExpression": "license \"MIT\""
+      "receiptSha256": "e1c7f48953cbdf4e86cc01cb15165e646d4e3ea54d707b5e10b2015955742568",
+      "formulaLicenseExpression": "license \"MIT\"",
+      "originalReceiptSha256": "3699ff172eca1a366fc99096d8e99852a80d113df5bc85319f029607b96a7013"
     },
     {
       "id": "dav1d",
@@ -41,8 +42,9 @@
       "recipe": "recipes/dav1d/dav1d.rb",
       "recipeSha256": "6b7c613a508d10e580d786f8560a6b80939c6e861ebba9948efd417558b82a97",
       "receipt": "recipes/dav1d/INSTALL_RECEIPT.json",
-      "receiptSha256": "e65c1b5d9208f461db1a9de79493dceba763b4fc8353deebb33c12bac6b98066",
-      "formulaLicenseExpression": "license \"BSD-2-Clause\""
+      "receiptSha256": "00d18fd27917d98534d4baaf375ec67eb392532a8f77f5541a0668386d9d9380",
+      "formulaLicenseExpression": "license \"BSD-2-Clause\"",
+      "originalReceiptSha256": "e65c1b5d9208f461db1a9de79493dceba763b4fc8353deebb33c12bac6b98066"
     },
     {
       "id": "dbus",
@@ -62,8 +64,9 @@
       "recipe": "recipes/dbus/dbus.rb",
       "recipeSha256": "0ccf3ea6dd594140eaeaecc7dbd5810af6a6ca94885311501cd4bdabd5f843df",
       "receipt": "recipes/dbus/INSTALL_RECEIPT.json",
-      "receiptSha256": "ffad327c0cc9b1008ccda133ac72f394958c1c60a75603a45c872b1432193939",
-      "formulaLicenseExpression": "license any_of: [\"AFL-2.1\", \"GPL-2.0-or-later\"]"
+      "receiptSha256": "a3572f2d91288300a8a04b633227525414949bb0d6d3ceebcdd936f69b1f4787",
+      "formulaLicenseExpression": "license any_of: [\"AFL-2.1\", \"GPL-2.0-or-later\"]",
+      "originalReceiptSha256": "ffad327c0cc9b1008ccda133ac72f394958c1c60a75603a45c872b1432193939"
     },
     {
       "id": "double-conversion",
@@ -80,8 +83,9 @@
       "recipe": "recipes/double-conversion/double-conversion.rb",
       "recipeSha256": "e5fa484ea27ae32a1dd2ecab92a2dcde38f00ffa47b073310ff1768ceba501c5",
       "receipt": "recipes/double-conversion/INSTALL_RECEIPT.json",
-      "receiptSha256": "dedce4ba34fdef4ce34011ea278d2ba670f1671fc92606b756e43988a5ddef27",
-      "formulaLicenseExpression": "license \"BSD-3-Clause\""
+      "receiptSha256": "42d110419a9d11b458dd57e72c88e9a4c92be88ed3c0871ded931282cd98603a",
+      "formulaLicenseExpression": "license \"BSD-3-Clause\"",
+      "originalReceiptSha256": "dedce4ba34fdef4ce34011ea278d2ba670f1671fc92606b756e43988a5ddef27"
     },
     {
       "id": "ffmpeg",
@@ -100,7 +104,7 @@
         "source_url": "https://ffmpeg.org/releases/ffmpeg-8.1.tar.xz",
         "source_sha256": "b072aed6871998cce9b36e7774033105ca29e33632be5b6347f3206898e0756a",
         "runtime_license": "LGPL version 2.1 or later",
-        "configuration": "--prefix=/Users/satsuzuk/Projects/vtr-pon-mac-dev/build/mac-runtime-selection-check/ffmpeg-lgpl/install --arch=aarch64 --target-os=darwin --cc=/usr/bin/clang --enable-pic --enable-shared --disable-static --disable-gpl --disable-nonfree --disable-version3 --disable-autodetect --disable-programs --disable-doc --disable-debug --disable-network --disable-audiotoolbox --disable-videotoolbox --disable-everything --enable-avcodec --enable-avformat --enable-avfilter --enable-avutil --enable-swresample --enable-swscale --enable-decoder='aac,aac_fixed,alac,ac3,eac3,dca,flac,mp1,mp2,mp3,opus,vorbis,wmav1,wmav2,wmapro,wmavoice,adpcm_ima_wav,adpcm_ms' --enable-decoder='h264,hevc,prores,mpeg2video,mpeg4,mjpeg,rawvideo,vp8,vp9,vc1,msmpeg4v2,msmpeg4v3' --enable-decoder='pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_f64le,pcm_u8,pcm_s16be,pcm_s24be,pcm_s32be,pcm_f32be' --enable-parser='aac,aac_latm,ac3,dca,h264,hevc,mjpeg,mpeg4video,mpegaudio,mpegvideo,opus,vc1,vorbis,vp8,vp9' --enable-filter='abuffer,abuffersink,buffer,buffersink,aresample,format,scale,volume,yadif' --extra-cflags='-mmacosx-version-min=15.0' --extra-ldflags='-mmacosx-version-min=15.0'",
+        "configuration": "--prefix=${MAC_SOURCE}/build/mac-runtime-selection-check/ffmpeg-lgpl/install --arch=aarch64 --target-os=darwin --cc=/usr/bin/clang --enable-pic --enable-shared --disable-static --disable-gpl --disable-nonfree --disable-version3 --disable-autodetect --disable-programs --disable-doc --disable-debug --disable-network --disable-audiotoolbox --disable-videotoolbox --disable-everything --enable-avcodec --enable-avformat --enable-avfilter --enable-avutil --enable-swresample --enable-swscale --enable-decoder='aac,aac_fixed,alac,ac3,eac3,dca,flac,mp1,mp2,mp3,opus,vorbis,wmav1,wmav2,wmapro,wmavoice,adpcm_ima_wav,adpcm_ms' --enable-decoder='h264,hevc,prores,mpeg2video,mpeg4,mjpeg,rawvideo,vp8,vp9,vc1,msmpeg4v2,msmpeg4v3' --enable-decoder='pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_f64le,pcm_u8,pcm_s16be,pcm_s24be,pcm_s32be,pcm_f32be' --enable-parser='aac,aac_latm,ac3,dca,h264,hevc,mjpeg,mpeg4video,mpegaudio,mpegvideo,opus,vc1,vorbis,vp8,vp9' --enable-filter='abuffer,abuffersink,buffer,buffersink,aresample,format,scale,volume,yadif' --extra-cflags='-mmacosx-version-min=15.0' --extra-ldflags='-mmacosx-version-min=15.0'",
         "libraries": {
           "libavfilter.11.14.100.dylib": "9db3352ac734cc64878bec979e4507407f94307e4cedc67b3ed12bef5b3b336d",
           "libswresample.6.3.100.dylib": "ff0e11beadd82559197413b25dd280becb351f64a8b70976ec8725916235fa12",
@@ -130,8 +134,9 @@
       "recipe": "recipes/flac/flac.rb",
       "recipeSha256": "86c7e641b84c2030e00b8f263bef77c1e8e04e249a195cd284c70eeb91f23311",
       "receipt": "recipes/flac/INSTALL_RECEIPT.json",
-      "receiptSha256": "198f0124ff852ab53be4c1d7da4ecceb4f01cf9226b7e2b2fc4a159144547998",
-      "formulaLicenseExpression": "license all_of: [ \"BSD-3-Clause\", \"GPL-2.0-or-later\", \"ISC\", \"LGPL-2.0-or-later\", \"LGPL-2.1-or-later\", :public_domain, any_of: [\"GPL-2.0-or-later\", \"LGPL-2.1-or-later\"], ]"
+      "receiptSha256": "08014a9e6f15fbc275033bc786340f88027aff746cc0b76b125a2058fd516c1d",
+      "formulaLicenseExpression": "license all_of: [ \"BSD-3-Clause\", \"GPL-2.0-or-later\", \"ISC\", \"LGPL-2.0-or-later\", \"LGPL-2.1-or-later\", :public_domain, any_of: [\"GPL-2.0-or-later\", \"LGPL-2.1-or-later\"], ]",
+      "originalReceiptSha256": "198f0124ff852ab53be4c1d7da4ecceb4f01cf9226b7e2b2fc4a159144547998"
     },
     {
       "id": "freetype",
@@ -151,8 +156,9 @@
       "recipe": "recipes/freetype/freetype.rb",
       "recipeSha256": "cc500226718264185ecf4b0560e0d9daee933c3e40622dd936b955536d025613",
       "receipt": "recipes/freetype/INSTALL_RECEIPT.json",
-      "receiptSha256": "7c232c20e3f531a673812538bca5b4c9b73136e4a7abef03318bcbf48d29f566",
-      "formulaLicenseExpression": "license \"FTL\""
+      "receiptSha256": "71cf7048acdb1f9b59af71f43db969ba1e70e625d975c801b5e4e3446ea66118",
+      "formulaLicenseExpression": "license \"FTL\"",
+      "originalReceiptSha256": "7c232c20e3f531a673812538bca5b4c9b73136e4a7abef03318bcbf48d29f566"
     },
     {
       "id": "gettext",
@@ -173,8 +179,9 @@
       "recipe": "recipes/gettext/gettext.rb",
       "recipeSha256": "170f5a29d2eb95b9dd1f1f754c0f9b90692c3d5dcf6db02c199c93e2c445177d",
       "receipt": "recipes/gettext/INSTALL_RECEIPT.json",
-      "receiptSha256": "404e685b74157f3f7ebd7f85ce84bf92c78bf9c58e43da9ae21ac1b904c7f9f1",
-      "formulaLicenseExpression": "license all_of: [ \"GPL-3.0-or-later\", \"LGPL-2.1-or-later\", # libintl, libasprintf ]"
+      "receiptSha256": "60fcebcb3d5c5489ccd402cfb78367f97018d3c6c334ec1732aff8f525cb89a2",
+      "formulaLicenseExpression": "license all_of: [ \"GPL-3.0-or-later\", \"LGPL-2.1-or-later\", # libintl, libasprintf ]",
+      "originalReceiptSha256": "404e685b74157f3f7ebd7f85ce84bf92c78bf9c58e43da9ae21ac1b904c7f9f1"
     },
     {
       "id": "glib",
@@ -205,8 +212,9 @@
       "recipe": "recipes/glib/glib.rb",
       "recipeSha256": "c04fc99c94def73fe485baf64698c865a51afcc3aaefa1c6565a500c1b2dae38",
       "receipt": "recipes/glib/INSTALL_RECEIPT.json",
-      "receiptSha256": "b48ddffc1c8ac792fd4e215afaeccec275d4b315273de60c0c1a8fcd541bb7ad",
-      "formulaLicenseExpression": "license \"LGPL-2.1-or-later\""
+      "receiptSha256": "a827025db6807dc3822fd5faf93ff52d51250938d19b07096c13c3bbf5740525",
+      "formulaLicenseExpression": "license \"LGPL-2.1-or-later\"",
+      "originalReceiptSha256": "b48ddffc1c8ac792fd4e215afaeccec275d4b315273de60c0c1a8fcd541bb7ad"
     },
     {
       "id": "graphite2",
@@ -230,8 +238,9 @@
       "recipe": "recipes/graphite2/graphite2.rb",
       "recipeSha256": "45474d74486c748f27de500cae165754198e9643ce266e0098241fb2aed3fcdf",
       "receipt": "recipes/graphite2/INSTALL_RECEIPT.json",
-      "receiptSha256": "cd28698f5a737fabce4852b56b5a51c9c369780f1bbc3f809f969801387eac17",
-      "formulaLicenseExpression": "license any_of: [\"GPL-2.0-or-later\", \"LGPL-2.1-or-later\", \"MPL-1.1+\"]"
+      "receiptSha256": "e09aeb12736a9999935387c65740cb88a087d50b353000a36e180b4ee2cdaec7",
+      "formulaLicenseExpression": "license any_of: [\"GPL-2.0-or-later\", \"LGPL-2.1-or-later\", \"MPL-1.1+\"]",
+      "originalReceiptSha256": "cd28698f5a737fabce4852b56b5a51c9c369780f1bbc3f809f969801387eac17"
     },
     {
       "id": "gst-libav",
@@ -256,10 +265,10 @@
             "type": "pkgconfig",
             "version": "62.28.100",
             "compile_args": [
-              "-I/Users/satsuzuk/Projects/vtr-pon-mac-dev/build/mac-runtime-selection-check/ffmpeg-lgpl/install/include"
+              "-I${MAC_SOURCE}/build/mac-runtime-selection-check/ffmpeg-lgpl/install/include"
             ],
             "link_args": [
-              "/Users/satsuzuk/Projects/vtr-pon-mac-dev/build/mac-runtime-selection-check/ffmpeg-lgpl/install/lib/libavcodec.dylib"
+              "${MAC_SOURCE}/build/mac-runtime-selection-check/ffmpeg-lgpl/install/lib/libavcodec.dylib"
             ],
             "include_directories": [],
             "sources": [],
@@ -275,10 +284,10 @@
             "type": "pkgconfig",
             "version": "11.14.100",
             "compile_args": [
-              "-I/Users/satsuzuk/Projects/vtr-pon-mac-dev/build/mac-runtime-selection-check/ffmpeg-lgpl/install/include"
+              "-I${MAC_SOURCE}/build/mac-runtime-selection-check/ffmpeg-lgpl/install/include"
             ],
             "link_args": [
-              "/Users/satsuzuk/Projects/vtr-pon-mac-dev/build/mac-runtime-selection-check/ffmpeg-lgpl/install/lib/libavfilter.dylib"
+              "${MAC_SOURCE}/build/mac-runtime-selection-check/ffmpeg-lgpl/install/lib/libavfilter.dylib"
             ],
             "include_directories": [],
             "sources": [],
@@ -294,10 +303,10 @@
             "type": "pkgconfig",
             "version": "62.12.100",
             "compile_args": [
-              "-I/Users/satsuzuk/Projects/vtr-pon-mac-dev/build/mac-runtime-selection-check/ffmpeg-lgpl/install/include"
+              "-I${MAC_SOURCE}/build/mac-runtime-selection-check/ffmpeg-lgpl/install/include"
             ],
             "link_args": [
-              "/Users/satsuzuk/Projects/vtr-pon-mac-dev/build/mac-runtime-selection-check/ffmpeg-lgpl/install/lib/libavformat.dylib"
+              "${MAC_SOURCE}/build/mac-runtime-selection-check/ffmpeg-lgpl/install/lib/libavformat.dylib"
             ],
             "include_directories": [],
             "sources": [],
@@ -313,10 +322,10 @@
             "type": "pkgconfig",
             "version": "60.26.100",
             "compile_args": [
-              "-I/Users/satsuzuk/Projects/vtr-pon-mac-dev/build/mac-runtime-selection-check/ffmpeg-lgpl/install/include"
+              "-I${MAC_SOURCE}/build/mac-runtime-selection-check/ffmpeg-lgpl/install/include"
             ],
             "link_args": [
-              "/Users/satsuzuk/Projects/vtr-pon-mac-dev/build/mac-runtime-selection-check/ffmpeg-lgpl/install/lib/libavutil.dylib"
+              "${MAC_SOURCE}/build/mac-runtime-selection-check/ffmpeg-lgpl/install/lib/libavutil.dylib"
             ],
             "include_directories": [],
             "sources": [],
@@ -353,8 +362,9 @@
       "recipe": "recipes/gst-plugins-rs/gstreamer.rb",
       "recipeSha256": "32d20c3b961782f487c399bff667f9efe8f873551a200767de94ce5d25b3a894",
       "receipt": "recipes/gst-plugins-rs/INSTALL_RECEIPT.json",
-      "receiptSha256": "e36d68db2c58525273806b1d5d1f862c883157477517889f00685f52569fa8af",
-      "formulaLicenseExpression": "license all_of: [\"LGPL-2.0-or-later\", \"LGPL-2.1-or-later\", \"MIT\"]"
+      "receiptSha256": "08f1ff37d807fb1c34e3842602fc6e8fe1ffc107c27f77d1f6f6b0943dbe8cc7",
+      "formulaLicenseExpression": "license all_of: [\"LGPL-2.0-or-later\", \"LGPL-2.1-or-later\", \"MIT\"]",
+      "originalReceiptSha256": "e36d68db2c58525273806b1d5d1f862c883157477517889f00685f52569fa8af"
     },
     {
       "id": "gstreamer",
@@ -385,8 +395,9 @@
       "recipe": "recipes/gstreamer/gstreamer.rb",
       "recipeSha256": "32d20c3b961782f487c399bff667f9efe8f873551a200767de94ce5d25b3a894",
       "receipt": "recipes/gstreamer/INSTALL_RECEIPT.json",
-      "receiptSha256": "e36d68db2c58525273806b1d5d1f862c883157477517889f00685f52569fa8af",
-      "formulaLicenseExpression": "license all_of: [\"LGPL-2.0-or-later\", \"LGPL-2.1-or-later\", \"MIT\"]"
+      "receiptSha256": "08f1ff37d807fb1c34e3842602fc6e8fe1ffc107c27f77d1f6f6b0943dbe8cc7",
+      "formulaLicenseExpression": "license all_of: [\"LGPL-2.0-or-later\", \"LGPL-2.1-or-later\", \"MIT\"]",
+      "originalReceiptSha256": "e36d68db2c58525273806b1d5d1f862c883157477517889f00685f52569fa8af"
     },
     {
       "id": "harfbuzz",
@@ -403,8 +414,9 @@
       "recipe": "recipes/harfbuzz/harfbuzz.rb",
       "recipeSha256": "79d5b97e34f25991d444e7b749da2817f89afe8bdd7ea28c09a5c71fd1e1f24b",
       "receipt": "recipes/harfbuzz/INSTALL_RECEIPT.json",
-      "receiptSha256": "b8548d390b177dcff829cfd63813113e1cd0dd86c44241c7a3480b2989c0a7d0",
-      "formulaLicenseExpression": "license \"MIT\""
+      "receiptSha256": "7b73a5ac2c737be5f4a0028dbc408d6ba6be359fbb4ca0882dd4755813aca371",
+      "formulaLicenseExpression": "license \"MIT\"",
+      "originalReceiptSha256": "b8548d390b177dcff829cfd63813113e1cd0dd86c44241c7a3480b2989c0a7d0"
     },
     {
       "id": "icu4c@78",
@@ -421,8 +433,9 @@
       "recipe": "recipes/icu4c@78/icu4c@78.rb",
       "recipeSha256": "db6d475bc93d9138f6ec7272dcc2718614e3df68dc0edeb2ab63054493eec04b",
       "receipt": "recipes/icu4c@78/INSTALL_RECEIPT.json",
-      "receiptSha256": "78596bd3c3a46c318391eaf15b1864113a4d213ff8da5c1dac1de75ac9dff868",
-      "formulaLicenseExpression": "license \"ICU\""
+      "receiptSha256": "0810a828574291ce632aa6f2b5b946e004617d403daf0efad2df31cf9590fbfc",
+      "formulaLicenseExpression": "license \"ICU\"",
+      "originalReceiptSha256": "78596bd3c3a46c318391eaf15b1864113a4d213ff8da5c1dac1de75ac9dff868"
     },
     {
       "id": "jpeg-turbo",
@@ -439,8 +452,9 @@
       "recipe": "recipes/jpeg-turbo/jpeg-turbo.rb",
       "recipeSha256": "6c1c2039f51fda1013d2370f6ae87bc4f4f162e18d440627af0406fdb3d1f466",
       "receipt": "recipes/jpeg-turbo/INSTALL_RECEIPT.json",
-      "receiptSha256": "afce8a2a3871f6a6e0cc798d922e38c2ef8d78ea044ebf3a6b3fd85a951dc5e5",
-      "formulaLicenseExpression": "license all_of: [ \"IJG\", # libjpeg API library and programs \"Zlib\", # libjpeg-turbo SIMD source code \"BSD-3-Clause\", # TurboJPEG API library and programs ]"
+      "receiptSha256": "5df6c2e001e8cce34024b9ef3e9e89e5220530c692706ba1829b281b6e064bc2",
+      "formulaLicenseExpression": "license all_of: [ \"IJG\", # libjpeg API library and programs \"Zlib\", # libjpeg-turbo SIMD source code \"BSD-3-Clause\", # TurboJPEG API library and programs ]",
+      "originalReceiptSha256": "afce8a2a3871f6a6e0cc798d922e38c2ef8d78ea044ebf3a6b3fd85a951dc5e5"
     },
     {
       "id": "libb2",
@@ -464,8 +478,9 @@
       "recipe": "recipes/libb2/libb2.rb",
       "recipeSha256": "e0c353e17c03fa5cb4aea32d8ed9cd299d2ee77d950c6a32ccd61082f0f9355c",
       "receipt": "recipes/libb2/INSTALL_RECEIPT.json",
-      "receiptSha256": "205cba75c0d4c17fe3057f281228b744d92cb54d5a87289bb0d808f19437f633",
-      "formulaLicenseExpression": "license \"CC0-1.0\""
+      "receiptSha256": "fbe257f50d2a4a21728a0252862f3e4b4eac2706e40b0dabd8e5d7308544ffd5",
+      "formulaLicenseExpression": "license \"CC0-1.0\"",
+      "originalReceiptSha256": "205cba75c0d4c17fe3057f281228b744d92cb54d5a87289bb0d808f19437f633"
     },
     {
       "id": "libogg",
@@ -485,8 +500,9 @@
       "recipe": "recipes/libogg/libogg.rb",
       "recipeSha256": "e31fcdaf937004b95262421789f2d9c749dc74cdd47f84e15f2cdd974a0b3bf0",
       "receipt": "recipes/libogg/INSTALL_RECEIPT.json",
-      "receiptSha256": "0218259e39d149417c6653edb7201983db0fbb3938881479f309e1b228d82d91",
-      "formulaLicenseExpression": "license \"BSD-3-Clause\""
+      "receiptSha256": "9c0ae0ad0be230e91a42ce2bf3c894aa9fee09586884dc3f63902a31c7ca33f9",
+      "formulaLicenseExpression": "license \"BSD-3-Clause\"",
+      "originalReceiptSha256": "0218259e39d149417c6653edb7201983db0fbb3938881479f309e1b228d82d91"
     },
     {
       "id": "libpng",
@@ -513,8 +529,9 @@
       "recipe": "recipes/libpng/libpng.rb",
       "recipeSha256": "b02ef80f1c5a2b5c4fcc7edf1f8c899bafdaeb4db5763a08931b68f9fe09632b",
       "receipt": "recipes/libpng/INSTALL_RECEIPT.json",
-      "receiptSha256": "3837075c4c4b345a45834e82411d8653c68a14096cfca77edbf2a9d381f7dc36",
-      "formulaLicenseExpression": "license \"libpng-2.0\""
+      "receiptSha256": "a84074be7106b97e10933f13f894dd43dc686ecf563dab893f92e68d350f121a",
+      "formulaLicenseExpression": "license \"libpng-2.0\"",
+      "originalReceiptSha256": "3837075c4c4b345a45834e82411d8653c68a14096cfca77edbf2a9d381f7dc36"
     },
     {
       "id": "libtiff",
@@ -534,8 +551,9 @@
       "recipe": "recipes/libtiff/libtiff.rb",
       "recipeSha256": "f9324614e0299a32c1ed64d00e8f009befb6af116ad79a4c897223151dfd693c",
       "receipt": "recipes/libtiff/INSTALL_RECEIPT.json",
-      "receiptSha256": "8acea54364a5db4c414135341b61689dcac1699937bcad7c229ddd4cac00de82",
-      "formulaLicenseExpression": "license \"libtiff\""
+      "receiptSha256": "3799b282b2fc9a4cc6c88992211de9bc78c1ea80772b395808045e582aa2cec7",
+      "formulaLicenseExpression": "license \"libtiff\"",
+      "originalReceiptSha256": "8acea54364a5db4c414135341b61689dcac1699937bcad7c229ddd4cac00de82"
     },
     {
       "id": "libvorbis",
@@ -562,8 +580,9 @@
       "recipe": "recipes/libvorbis/libvorbis.rb",
       "recipeSha256": "57a1a4b15d0023b582bdce81759e5e34f0dd186641d77676fd98998b212e71a9",
       "receipt": "recipes/libvorbis/INSTALL_RECEIPT.json",
-      "receiptSha256": "60da071cb1fea9f0eac1f2f32ce8011f616622f0cee69428bbc86ff046c8cd58",
-      "formulaLicenseExpression": "license \"BSD-3-Clause\""
+      "receiptSha256": "ba4aa43e3982eadb3ba94aa3da747e6cb52dc88b3f91cfaa414f729837f40022",
+      "formulaLicenseExpression": "license \"BSD-3-Clause\"",
+      "originalReceiptSha256": "60da071cb1fea9f0eac1f2f32ce8011f616622f0cee69428bbc86ff046c8cd58"
     },
     {
       "id": "libvpx",
@@ -580,8 +599,9 @@
       "recipe": "recipes/libvpx/libvpx.rb",
       "recipeSha256": "c221276a228e690c9e97e857e2573e7b4ce4c840b13befdb4283ee22b5c6aefd",
       "receipt": "recipes/libvpx/INSTALL_RECEIPT.json",
-      "receiptSha256": "1a2ed5d9c24539c1ecbf96f9fcf74943b8957fca9fa50e3b7bc4b868caa4f0fc",
-      "formulaLicenseExpression": "license \"BSD-3-Clause\""
+      "receiptSha256": "f3fcf4d39e78831cb376ddb575b74f6a1a90353585895962be0b134f1b679c44",
+      "formulaLicenseExpression": "license \"BSD-3-Clause\"",
+      "originalReceiptSha256": "1a2ed5d9c24539c1ecbf96f9fcf74943b8957fca9fa50e3b7bc4b868caa4f0fc"
     },
     {
       "id": "libx11",
@@ -598,8 +618,9 @@
       "recipe": "recipes/libx11/libx11.rb",
       "recipeSha256": "223d2e493e3dabe4fe7ca1b3a05576025e8d89cd43027f6bee5bf8644b2dfc42",
       "receipt": "recipes/libx11/INSTALL_RECEIPT.json",
-      "receiptSha256": "d29979b1b9e1fbdfcaa2a79e3a63711c455292253f6f8c2d9ae38a2974539c42",
-      "formulaLicenseExpression": "license \"MIT\""
+      "receiptSha256": "40f51ebc092d6c1a40bc06d8b55f5b601c415d570dfc3e315e899bfd6ab36245",
+      "formulaLicenseExpression": "license \"MIT\"",
+      "originalReceiptSha256": "d29979b1b9e1fbdfcaa2a79e3a63711c455292253f6f8c2d9ae38a2974539c42"
     },
     {
       "id": "libxau",
@@ -616,8 +637,9 @@
       "recipe": "recipes/libxau/libxau.rb",
       "recipeSha256": "9c71744bb76db44bba40e0017edc3a398c1fdec4df6772dfa76ce4b21c441e7c",
       "receipt": "recipes/libxau/INSTALL_RECEIPT.json",
-      "receiptSha256": "a68719641d4c602fe6cf7d6484d0516a36f159ca5f82b4ab540c45b733ffbfdd",
-      "formulaLicenseExpression": "license \"MIT\""
+      "receiptSha256": "eb2ec80d9f7da4980b5b3a5ad41682d978fd7fc9962920742cebc6ac07e8d244",
+      "formulaLicenseExpression": "license \"MIT\"",
+      "originalReceiptSha256": "a68719641d4c602fe6cf7d6484d0516a36f159ca5f82b4ab540c45b733ffbfdd"
     },
     {
       "id": "libxcb",
@@ -634,8 +656,9 @@
       "recipe": "recipes/libxcb/libxcb.rb",
       "recipeSha256": "a8ee1a5299cf7cdadeffb384debbd1f434487c928b71ddbef8cb9f2acc31e7b2",
       "receipt": "recipes/libxcb/INSTALL_RECEIPT.json",
-      "receiptSha256": "aa5a661de670e0b6a415c750df7e4473c588dee2449993c113f55d8876048b60",
-      "formulaLicenseExpression": "license \"MIT\""
+      "receiptSha256": "c5b0248d889fc885ca019e4397aa529c3c67fe7fd387eeb93d235d4d030abc91",
+      "formulaLicenseExpression": "license \"MIT\"",
+      "originalReceiptSha256": "aa5a661de670e0b6a415c750df7e4473c588dee2449993c113f55d8876048b60"
     },
     {
       "id": "libxdmcp",
@@ -652,8 +675,9 @@
       "recipe": "recipes/libxdmcp/libxdmcp.rb",
       "recipeSha256": "a2b8f9ceca5ad35f70b0f84503137b422031ce67b0431fb2d1c71d9c64881eee",
       "receipt": "recipes/libxdmcp/INSTALL_RECEIPT.json",
-      "receiptSha256": "36612f58a04edcda4042b84891d353b016ce7eda3b6a61226f80f0fd694dc21c",
-      "formulaLicenseExpression": "license \"MIT\""
+      "receiptSha256": "da65663db5da6fe469d4c8bab86d62902546e1fff79fe652b086c0be67877770",
+      "formulaLicenseExpression": "license \"MIT\"",
+      "originalReceiptSha256": "36612f58a04edcda4042b84891d353b016ce7eda3b6a61226f80f0fd694dc21c"
     },
     {
       "id": "md4c",
@@ -670,8 +694,9 @@
       "recipe": "recipes/md4c/md4c.rb",
       "recipeSha256": "27968da260adbd4186ebe158bd3de3e85cddd14f586d66c98717abc8d49221f1",
       "receipt": "recipes/md4c/INSTALL_RECEIPT.json",
-      "receiptSha256": "09f77463b7dfa73445dc96507b571acafd217d85771b9c1b2a89649b4ac9e471",
-      "formulaLicenseExpression": "license \"MIT\""
+      "receiptSha256": "acc23eb6d57b95606f24fec9fa38ae6ab655804903c03c8e9bb00fcb3fdf5ac2",
+      "formulaLicenseExpression": "license \"MIT\"",
+      "originalReceiptSha256": "09f77463b7dfa73445dc96507b571acafd217d85771b9c1b2a89649b4ac9e471"
     },
     {
       "id": "mpg123",
@@ -691,8 +716,9 @@
       "recipe": "recipes/mpg123/mpg123.rb",
       "recipeSha256": "e7cd8c24e5cb7449ec6ce2199d0592846cae7cf1c46e5a1eb0d00527bf9c2686",
       "receipt": "recipes/mpg123/INSTALL_RECEIPT.json",
-      "receiptSha256": "19fdc0c2dd8f79ea84d4d0e8cd76cb270b0a3984ab82548a4e2e393f6ca591db",
-      "formulaLicenseExpression": "license \"LGPL-2.1-only\""
+      "receiptSha256": "9bc5651baaea62e9533a71edc57debf8b3de4f7a2734860ee25735f5c1de2248",
+      "formulaLicenseExpression": "license \"LGPL-2.1-only\"",
+      "originalReceiptSha256": "19fdc0c2dd8f79ea84d4d0e8cd76cb270b0a3984ab82548a4e2e393f6ca591db"
     },
     {
       "id": "openssl@3",
@@ -733,8 +759,9 @@
       "recipe": "recipes/openssl@3/openssl@3.rb",
       "recipeSha256": "0d17d2cf7930b61e921d4a2ff63fbdbeb70c608e9e169ee52601e7d08d72254f",
       "receipt": "recipes/openssl@3/INSTALL_RECEIPT.json",
-      "receiptSha256": "cd7d8e226e092c63569bc7a7b8a3456b12722d7147656a0706d05dc9da8d07e3",
-      "formulaLicenseExpression": "license \"Apache-2.0\""
+      "receiptSha256": "a7d0878e2f94917a3e44c6e8d2740c574626fc530f87f99e596f5ff681fce3a9",
+      "formulaLicenseExpression": "license \"Apache-2.0\"",
+      "originalReceiptSha256": "cd7d8e226e092c63569bc7a7b8a3456b12722d7147656a0706d05dc9da8d07e3"
     },
     {
       "id": "opus",
@@ -754,8 +781,9 @@
       "recipe": "recipes/opus/opus.rb",
       "recipeSha256": "7ebe72e9352ceb9236cfb49c8ba7134556295ca330ea9054135b1401257f03c4",
       "receipt": "recipes/opus/INSTALL_RECEIPT.json",
-      "receiptSha256": "8d77c91299d9d51272c8fe9de00878bd27020b8b18c7e986f098249a4f80cab9",
-      "formulaLicenseExpression": "license \"BSD-3-Clause\""
+      "receiptSha256": "7ae1169de5c3dc0c8fdc039396f04acba49feeff0a5be6c1ae1810f20c0d0bd6",
+      "formulaLicenseExpression": "license \"BSD-3-Clause\"",
+      "originalReceiptSha256": "8d77c91299d9d51272c8fe9de00878bd27020b8b18c7e986f098249a4f80cab9"
     },
     {
       "id": "orc",
@@ -772,8 +800,9 @@
       "recipe": "recipes/orc/orc.rb",
       "recipeSha256": "fd35e46a1a609fc6d23be34e532006f8db55cf17124d48875cb503132ebb568e",
       "receipt": "recipes/orc/INSTALL_RECEIPT.json",
-      "receiptSha256": "241131ca3f05dc9830900aadba04598c7aedb45a7d187314354b2bab01d61b2f",
-      "formulaLicenseExpression": "license all_of: [\"BSD-2-Clause\", \"BSD-3-Clause\"]"
+      "receiptSha256": "05df1488fae408de6ba4d2935c10fccef908b12b9a85df4f55b34dfeee6f7395",
+      "formulaLicenseExpression": "license all_of: [\"BSD-2-Clause\", \"BSD-3-Clause\"]",
+      "originalReceiptSha256": "241131ca3f05dc9830900aadba04598c7aedb45a7d187314354b2bab01d61b2f"
     },
     {
       "id": "pcre2",
@@ -790,8 +819,9 @@
       "recipe": "recipes/pcre2/pcre2.rb",
       "recipeSha256": "40d07c0619cc42e570dfe34e22f02841254777c8a7eab72da2a4af5d60a5310e",
       "receipt": "recipes/pcre2/INSTALL_RECEIPT.json",
-      "receiptSha256": "bdc69800e550bbe837decbc8d17bfb95543278e0664e6c76e89f5581db27311b",
-      "formulaLicenseExpression": "license \"BSD-3-Clause\""
+      "receiptSha256": "5d9a77e8db92c83c5fc54983f889a65c35613b4032e74be03a3ef4603031b15e",
+      "formulaLicenseExpression": "license \"BSD-3-Clause\"",
+      "originalReceiptSha256": "bdc69800e550bbe837decbc8d17bfb95543278e0664e6c76e89f5581db27311b"
     },
     {
       "id": "qtbase",
@@ -812,8 +842,9 @@
       "recipe": "recipes/qtbase/qtbase.rb",
       "recipeSha256": "6612c02f2644d15c0daff9c1515d3372f95dc8292ac375d622079685cfcf6946",
       "receipt": "recipes/qtbase/INSTALL_RECEIPT.json",
-      "receiptSha256": "5fa70d889226d6a1b2a12bdbfc5852acb25b9aac5576ba710b85dd84d344be11",
-      "formulaLicenseExpression": "license all_of: [ { any_of: [\"LGPL-3.0-only\", \"GPL-2.0-only\", \"GPL-3.0-only\"] }, { \"GPL-3.0-only\" => { with: \"Qt-GPL-exception-1.0\" } }, # qmake \"BSD-3-Clause\", # *.cmake \"GFDL-1.3-no-invariants-only\", # *.qdoc ]"
+      "receiptSha256": "972dcd9c58629d44f0568e9e196a7e8832f79dd8b82f20a3ae7b42f69d3f326c",
+      "formulaLicenseExpression": "license all_of: [ { any_of: [\"LGPL-3.0-only\", \"GPL-2.0-only\", \"GPL-3.0-only\"] }, { \"GPL-3.0-only\" => { with: \"Qt-GPL-exception-1.0\" } }, # qmake \"BSD-3-Clause\", # *.cmake \"GFDL-1.3-no-invariants-only\", # *.qdoc ]",
+      "originalReceiptSha256": "5fa70d889226d6a1b2a12bdbfc5852acb25b9aac5576ba710b85dd84d344be11"
     },
     {
       "id": "qtimageformats",
@@ -834,8 +865,9 @@
       "recipe": "recipes/qtimageformats/qtimageformats.rb",
       "recipeSha256": "2931341354cfd134aaa12af2a4fbff8ec941a090af22e8ca052652e77ecd8802",
       "receipt": "recipes/qtimageformats/INSTALL_RECEIPT.json",
-      "receiptSha256": "9a8c6f8b73701fa672ef059c11c146f1f9a0c5bdcb29387542a896c0526f507d",
-      "formulaLicenseExpression": "license all_of: [ { any_of: [\"LGPL-3.0-only\", \"GPL-2.0-only\", \"GPL-3.0-only\"] }, \"BSD-3-Clause\", # *.cmake ]"
+      "receiptSha256": "0e671c8873fb4cd6e699cdf025e951ade21bacddcacb5e76e938d7aecf313d62",
+      "formulaLicenseExpression": "license all_of: [ { any_of: [\"LGPL-3.0-only\", \"GPL-2.0-only\", \"GPL-3.0-only\"] }, \"BSD-3-Clause\", # *.cmake ]",
+      "originalReceiptSha256": "9a8c6f8b73701fa672ef059c11c146f1f9a0c5bdcb29387542a896c0526f507d"
     },
     {
       "id": "qtsvg",
@@ -856,8 +888,9 @@
       "recipe": "recipes/qtsvg/qtsvg.rb",
       "recipeSha256": "4216940028472fdafb2d239d2a011ffae01855d077e2a7f3157ec4b0183d7835",
       "receipt": "recipes/qtsvg/INSTALL_RECEIPT.json",
-      "receiptSha256": "a29c277476f2b2eea604b05973d64fe5db06c89a55793394550159ff427c8796",
-      "formulaLicenseExpression": "license all_of: [ { any_of: [\"LGPL-3.0-only\", \"GPL-2.0-only\", \"GPL-3.0-only\"] }, \"BSD-3-Clause\", # *.cmake ]"
+      "receiptSha256": "05485b6e4f1123430c1dcc0a2239c33bf33f2daad72000b820f17eec808738b1",
+      "formulaLicenseExpression": "license all_of: [ { any_of: [\"LGPL-3.0-only\", \"GPL-2.0-only\", \"GPL-3.0-only\"] }, \"BSD-3-Clause\", # *.cmake ]",
+      "originalReceiptSha256": "a29c277476f2b2eea604b05973d64fe5db06c89a55793394550159ff427c8796"
     },
     {
       "id": "qtwebengine",
@@ -913,14 +946,16 @@
       "recipe": "recipes/qtwebengine/qtwebengine.rb",
       "recipeSha256": "e269bd982f85a96b943fc22dcd3b2972ad7d51e17805c2f3e5bf535c85d25506",
       "receipt": "recipes/qtwebengine/INSTALL_RECEIPT.json",
-      "receiptSha256": "780fb3649123a0ac5bf550fc73259bbc5f8f2a5d4d7a175909d01a1b479b0c26",
-      "formulaLicenseExpression": "license all_of: [ { any_of: [\"LGPL-3.0-only\", \"GPL-2.0-only\", \"GPL-3.0-only\"] }, { \"GPL-3.0-only\" => { with: \"Qt-GPL-exception-1.0\" } }, # qwebengine_convert_dict; QtWebEngineProcess \"BSD-3-Clause\", # *.cmake; main Chromium license  # The following extra licenses are for Chromium's bundled libraries # https://doc.qt.io/qt-6/qtwebengine-licensing.html#third-party-licenses \"Apache-2.0\",        # Abseil; boringssl; Crashpad; FlatBuffers; libgav1; ... \"blessing\",          # sqlite \"BSD-2-Clause\",      # aom; cpuinfo; dav1d; libavif \"LGPL-2.1-or-later\", # ffmpeg; speech-dispatcher (Linux) \"libpng-2.0\",        # libpng (macOS) \"MIT\",               # Brotli; CityHash; FP16; fast_float; ... \"MPL-1.1\",           # hunspell \"NCL\",               # PFFFT \"SGI-B-2.0\",         # mesa_headers \"SunPro\",            # fdlibm \"Zlib\",              # zlib (macOS) :public_domain,      # sigslot; SPL-SQRT-FLOOR ]"
+      "receiptSha256": "0c1b90ebaf0c0f00acc04e53748f12e9814cc0851982bc575fb63180b3731f73",
+      "formulaLicenseExpression": "license all_of: [ { any_of: [\"LGPL-3.0-only\", \"GPL-2.0-only\", \"GPL-3.0-only\"] }, { \"GPL-3.0-only\" => { with: \"Qt-GPL-exception-1.0\" } }, # qwebengine_convert_dict; QtWebEngineProcess \"BSD-3-Clause\", # *.cmake; main Chromium license  # The following extra licenses are for Chromium's bundled libraries # https://doc.qt.io/qt-6/qtwebengine-licensing.html#third-party-licenses \"Apache-2.0\",        # Abseil; boringssl; Crashpad; FlatBuffers; libgav1; ... \"blessing\",          # sqlite \"BSD-2-Clause\",      # aom; cpuinfo; dav1d; libavif \"LGPL-2.1-or-later\", # ffmpeg; speech-dispatcher (Linux) \"libpng-2.0\",        # libpng (macOS) \"MIT\",               # Brotli; CityHash; FP16; fast_float; ... \"MPL-1.1\",           # hunspell \"NCL\",               # PFFFT \"SGI-B-2.0\",         # mesa_headers \"SunPro\",            # fdlibm \"Zlib\",              # zlib (macOS) :public_domain,      # sigslot; SPL-SQRT-FLOOR ]",
+      "originalReceiptSha256": "780fb3649123a0ac5bf550fc73259bbc5f8f2a5d4d7a175909d01a1b479b0c26"
     },
     {
       "id": "vtr-pon",
-      "version": "d7a21084ab6a7d3f2accd0fb93bca93c37d83b15",
+      "version": "3.0.0-beta.4",
       "downloads": [],
-      "sourceRepository": "https://github.com/pondashicom/vtr-pon-dev"
+      "sourceRepository": "https://github.com/pondashicom/vtr-pon",
+      "sourceCommit": "b63140a1e9d308799604aa425be8811b52b1afd0"
     },
     {
       "id": "webp",
@@ -937,8 +972,9 @@
       "recipe": "recipes/webp/webp.rb",
       "recipeSha256": "c2daf79de310f5aa1a3c8a2e412c6fcec1cc1ff47ba506e4bbddcaffbf7dc90c",
       "receipt": "recipes/webp/INSTALL_RECEIPT.json",
-      "receiptSha256": "ad85f9e5260fa01ab6e8bec8aa732e3976d8d934c297286ca4f477e23d4ae1cb",
-      "formulaLicenseExpression": "license \"BSD-3-Clause\""
+      "receiptSha256": "e110ac797b78ec45d7abf25516f740e00773e3290aa372745c94804c187d4582",
+      "formulaLicenseExpression": "license \"BSD-3-Clause\"",
+      "originalReceiptSha256": "ad85f9e5260fa01ab6e8bec8aa732e3976d8d934c297286ca4f477e23d4ae1cb"
     },
     {
       "id": "xz",
@@ -959,8 +995,9 @@
       "recipe": "recipes/xz/xz.rb",
       "recipeSha256": "0812ffeca3c6631a261e87c76ff26368eee0df6ecedfe0f458d67494fdf6e9cc",
       "receipt": "recipes/xz/INSTALL_RECEIPT.json",
-      "receiptSha256": "8ebe30ff93741eaaeb14c91c8f26c3ae1ce0342b7d04c6bce241c916fb7cd0c6",
-      "formulaLicenseExpression": "license all_of: [ \"0BSD\", \"GPL-2.0-or-later\", ]"
+      "receiptSha256": "4bbe9263af08953bdb99eb8b67cac883d49d02a3b4d66185ca1b1c6ed3b6b29c",
+      "formulaLicenseExpression": "license all_of: [ \"0BSD\", \"GPL-2.0-or-later\", ]",
+      "originalReceiptSha256": "8ebe30ff93741eaaeb14c91c8f26c3ae1ce0342b7d04c6bce241c916fb7cd0c6"
     },
     {
       "id": "zlib",
@@ -982,8 +1019,9 @@
       "recipe": "recipes/zlib/zlib.rb",
       "recipeSha256": "42bf8d820736047ff22a2099c247b58861c431f0ad28b565a52f14e719f8e4d7",
       "receipt": "recipes/zlib/INSTALL_RECEIPT.json",
-      "receiptSha256": "8918c51009e691e4f1c2de03dd1f74188de452f44eea4a8a2b3590ac9010b45d",
-      "formulaLicenseExpression": "license \"Zlib\""
+      "receiptSha256": "f2d60e10ab6c21603e1ae3c78d687af57ec90e4c6561358d0e72c40f0c61d1a9",
+      "formulaLicenseExpression": "license \"Zlib\"",
+      "originalReceiptSha256": "8918c51009e691e4f1c2de03dd1f74188de452f44eea4a8a2b3590ac9010b45d"
     },
     {
       "id": "zstd",
@@ -1004,8 +1042,9 @@
       "recipe": "recipes/zstd/zstd.rb",
       "recipeSha256": "9a9b0183896886e82b915af4db576f27d34d1cee7757d6c5beb0e1eb74c68e0d",
       "receipt": "recipes/zstd/INSTALL_RECEIPT.json",
-      "receiptSha256": "e2363732b0a1da51a18037ee3e7a6d07d1c895377283ed1c68a0a972933d99f3",
-      "formulaLicenseExpression": "license all_of: [ { any_of: [\"BSD-3-Clause\", \"GPL-2.0-only\"] }, \"BSD-2-Clause\", # programs/zstdgrep, lib/libzstd.pc.in \"MIT\", # lib/dictBuilder/divsufsort.c ]"
+      "receiptSha256": "f9fa850fd8b8089f4326915d880ccd570d516cf912b0bdbd28e2cd1f6220b31e",
+      "formulaLicenseExpression": "license all_of: [ { any_of: [\"BSD-3-Clause\", \"GPL-2.0-only\"] }, \"BSD-2-Clause\", # programs/zstdgrep, lib/libzstd.pc.in \"MIT\", # lib/dictBuilder/divsufsort.c ]",
+      "originalReceiptSha256": "e2363732b0a1da51a18037ee3e7a6d07d1c895377283ed1c68a0a972933d99f3"
     }
   ],
   "rustSources": {
@@ -3754,15 +3793,17 @@
     }
   },
   "publicSourceDeliveryVerified": false,
-  "publicApplicationSourceUrl": "https://github.com/pondashicom/vtr-pon/tree/main/3/mac",
+  "publicApplicationSourceUrl": "https://github.com/pondashicom/vtr-pon/tree/b63140a1e9d308799604aa425be8811b52b1afd0/3/mac",
   "applicationWorktreeSnapshot": true,
   "applicationWorktreeChanges": [
-    "CMakeLists.txt",
-    "apps/desktop/update_notification.cpp",
-    "apps/desktop/update_notification.h",
-    "apps/desktop/language_text.cpp",
-    "apps/desktop/i18n/vtrpon_ja.ts",
-    "apps/desktop/i18n/vtrpon_en.ts",
-    "tests/activity_notice_test.cpp"
-  ]
+    "release/version.json",
+    "LICENSE/macOS/README.html",
+    "LICENSE/macOS/THIRD-PARTY-NOTICES.md",
+    "LICENSE/macOS/source-lock.json",
+    "LICENSE/macOS/source-provision.json",
+    "LICENSE/macOS/third-party-components.json",
+    "README.md",
+    "RELEASE_NOTES.md"
+  ],
+  "receiptPathNormalization": "The local home directory in Homebrew receipt source paths is represented by ${HOME}. Original receipt hashes are retained alongside the hashes of the enclosed copies."
 }

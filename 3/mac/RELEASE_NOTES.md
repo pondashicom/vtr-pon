@@ -1,6 +1,6 @@
 # Mac release notes / Mac版リリースノート
 
-## 開発中 / Unreleased — 2026-12-24
+## VTR-PON 3.0.0-beta.4 — 2026-12-24
 
 - 動画・静止画のエディット下段へ、拡大率10〜400％、アスペクト（収める／引き伸ばす／切り抜く）、位置・クロップ操作を追加しました。位置・サイズ・上下左右のクロップは独立したウインドウで調整でき、クロップの一時解除とリセットも使えます。
 - 表示設定はアイテムごとに保存します。エディットは変更を即時表示し、オンエアは次のスタンバイ・送出から反映します。送出中の映像を設定変更で切り替えることはありません。Windowsで保存した同じ設定も読み込めます。
@@ -10,8 +10,9 @@ modeless position, size and four-edge crop editor. Framing is saved per item,
 updates EDIT immediately, and applies on the next standby/take while retaining
 the current ON AIR picture. Playlists share these settings with Windows.
 
-この節は開発ソースの変更です。既存の配布DMGを更新したことを示しません。
-This section describes development sources, not an updated published DMG.
+カメラの再試行、音声出力、RGB JPEGの色、スイッチャー連携も修正しました。ATEMのLAN接続には、IPアドレスを確認できる別配布のアドオンが必要です。
+
+This build also updates camera recovery, audio output, RGB JPEG colors and switcher controls. ATEM LAN requires a separate add-on with IP reporting.
 
 ## VTR-PON 3.0.0-beta.2 — 2026-10-25
 

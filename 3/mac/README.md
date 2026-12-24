@@ -4,15 +4,15 @@ VTR-PON prepares and plays media for live productions. This directory contains
 the **Apple Silicon arm64** Mac source. Intel and Universal builds are outside
 the current release scope.
 
-The source is public. Mac beta.2 and four separate add-ons are available on the official Mac page. Windows and Mac use the same 3.0.0-beta.2 application version. The existing 0.3.0 add-on packages are reused with their original published hashes. Apple notarization is checked on the final artifacts, not inferred from source publication.
-The source version is `3.0.0-beta.2`. `releaseReady: false` retains the outstanding
-separate-Mac and physical-device acceptance work. See [build instructions](BUILDING.md), [installation status](INSTALL.ja.md),
-and [release notes](RELEASE_NOTES.md).
+The [Mac download page](https://pondashi.com/vtr-pon/download/mac/) provides VTR-PON 3.0.0-beta.4 and its exact [corresponding source archive](https://pondashi.com/vtr-pon/download/files/VTR-PON-3.0.0-beta.4-macos-arm64-corresponding-source.zip).
+The base revision is [b63140a](https://github.com/pondashicom/vtr-pon/tree/b63140a1e9d308799604aa425be8811b52b1afd0/3/mac).
+See [build instructions](BUILDING.md) and [release notes](RELEASE_NOTES.md).
+The Mac add-ons are distributed separately.
 
 Implemented features include ON AIR and EDIT, playlists, media and PDF playback,
 UVC input, audio controls, PFL, BGM, fullscreen output, and a built-in video-only
 Camera Extension. The extension requires signing and OS approval. PPTX and
-PowerPoint automation, direct Keynote integration, and DeckLink are outside the
+PowerPoint automation, and direct Keynote integration are outside the
 current Mac scope.
 
 Roland USB MIDI and LAN trial support includes per-model settings, an operation
