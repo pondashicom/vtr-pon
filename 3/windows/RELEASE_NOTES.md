@@ -1,5 +1,26 @@
 # Windows release notes
 
+## Unreleased — Picture and aspect ratio controls
+
+- In Settings → Video Output, select **Keep 16:9 (black bars)** to center the
+  fullscreen ON AIR picture on a 16:10, 4:3 or ultrawide display. Stretch
+  remains the default. This changes only the fullscreen display and takes
+  effect immediately, including when importing or resetting settings.
+- In EDIT, find **Zoom**, **Position and Crop…** and **Aspect** below the
+  end mode and nominal volume controls. Adjust the position and size
+  of each video or still image and mask its edges independently.
+  Turning off Crop keeps all four values. The playlist saves these
+  adjustments for each item.
+- Under **Aspect**, choose **Fit**, **Stretch** or **Fill**. Fit keeps the
+  entire picture and uses the player background for margins. Stretch fills
+  the canvas by changing the aspect ratio. Fill crops the edges to fill
+  the canvas. EDIT shows the selected framing. Changing
+  the setting prepares a standby item again and leaves the current ON AIR
+  picture unchanged until the next take. Existing playlists default to Fit.
+- Thanks to @toshiyaaa for the proposals, reference implementation and tests
+  in [#1](https://github.com/pondashicom/vtr-pon/issues/1) and
+  [#2](https://github.com/pondashicom/vtr-pon/issues/2).
+
 ## Unreleased — VR-50HD MK II LAN recovery (2026-11-26)
 
 - Wait for initial Telnet negotiation, retry the version query on the same TCP

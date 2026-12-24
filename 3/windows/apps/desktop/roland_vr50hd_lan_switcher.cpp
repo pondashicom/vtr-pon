@@ -66,6 +66,7 @@ RolandVr50HdLanSwitcher::RolandVr50HdLanSwitcher(
     fail(QStringLiteral("VR-50HD MK II LAN disconnected."));
   });
   connect(deadline_, &QTimer::timeout, this, [this] {
+    if (pending_.body == "CPG:1;") subscriptionFailed_ = true;
     if (initialQueryPending() && pending_.reply == Reply::Version && queryAttempts_ < kInitialQueryAttempts &&
         !initializationDeadline_.hasExpired()) {
       ++queryAttempts_;
@@ -95,6 +96,7 @@ RolandVr50HdLanSwitcher::~RolandVr50HdLanSwitcher() { close(); }
 
 bool RolandVr50HdLanSwitcher::open(QString *errorDetail) {
   close();
+  subscriptionFailed_ = false;
   const QHostAddress address(host_);
   if (!validPort_ || address.protocol() != QAbstractSocket::IPv4Protocol ||
       address.isNull() || address.isMulticast() ||
@@ -290,6 +292,7 @@ void RolandVr50HdLanSwitcher::completeCommand() {
 
 void RolandVr50HdLanSwitcher::poll() {
   if (!ready_ || pending_.reply != Reply::None || !commands_.isEmpty()) return;
+  if (receiveInputChanges_ && inputSync()) pacer_.begin();
   enqueue({QByteArrayLiteral("QPG;"), Reply::Status});
 }
 
@@ -398,6 +401,12 @@ void RolandVr50HdLanSwitcher::handleFrame(const QByteArray &frame, quint64 seque
           QStringLiteral("Earlier initialization frame: %1").arg(diagnosticSample(frame, 96)));
     return;
   }
+  if (frame.startsWith("ERR:") && pending_.body == "CPG:1;") {
+    subscriptionFailed_ = true;
+    completeCommand();
+    emit diagnosticEvent("SYNC", QStringLiteral("CPG rejected, polling"));
+    return;
+  }
   if (frame.startsWith("ERR:")) {
     fail(QStringLiteral("VR-50HD MK II rejected %1: ERR:%2")
              .arg(QString::fromLatin1(pending_.body),
@@ -422,6 +431,13 @@ void RolandVr50HdLanSwitcher::handleFrame(const QByteArray &frame, quint64 seque
     enqueue({QByteArrayLiteral("QPG;"), Reply::Status});
     return;
   }
+  // Some firmware labels an unsolicited selection PGM rather than QPG.
+  // Use it as a wake-up only, never to complete an outstanding status read.
+  if (ready_ && inputSync() == 2 && receiveInputChanges_ && frame.startsWith("PGM:")) {
+    emit diagnosticEvent("HINT", QStringLiteral("CPG activity, verifying QPG"));
+    poll();
+    return;
+  }
   if (!frame.startsWith("QPG:")) {
     ++unknownFrameCount_;
     if (!ready_ && unknownFrameCount_ <= 4)
@@ -438,7 +454,7 @@ void RolandVr50HdLanSwitcher::handleFrame(const QByteArray &frame, quint64 seque
   emit diagnosticEvent(QStringLiteral("RX"), QString::fromLatin1(frame));
   const int input = value[0] - '0';
   if (localTarget_ >= 0) {
-    if (input == localTarget_) localTarget_ = -1;
+    if (input == localTarget_) { localTarget_ = -1; emit programInputBaseline(input + 1); }
     else if (localTargetDeadline_.hasExpired()) {
       localTarget_ = -1;
       emit diagnosticEvent(QStringLiteral("OBSERVATION"), QStringLiteral("Requested input was not observed before another source became active."));
@@ -448,6 +464,10 @@ void RolandVr50HdLanSwitcher::handleFrame(const QByteArray &frame, quint64 seque
       return;
     }
   }
+  const auto elapsed = pacer_.finish(*pollTimer_, 75);
+  if (elapsed >= 0 && input != lastInput_)
+    emit diagnosticEvent("TIMING", QStringLiteral("QPG %1 ms, interval %2 ms")
+                            .arg(elapsed).arg(pollTimer_->interval()));
   const int previous = lastInput_;
   lastInput_ = input; // STILL is a valid observed state, never a selectable PC input.
   if (statusReply) completeCommand();
@@ -455,6 +475,12 @@ void RolandVr50HdLanSwitcher::handleFrame(const QByteArray &frame, quint64 seque
     ready_ = true;
     recordInitialReceive();
     emit diagnosticEvent(QStringLiteral("TRANSPORT"), transportSummary());
+    emit programInputBaseline(input + 1);
+    pacer_.reset();
+    if (receiveInputChanges_ && inputSync()) {
+      pollTimer_->setInterval(100);
+      if (inputSync() == 2 && !subscriptionFailed_) enqueue({"CPG:1;", Reply::Ack});
+    }
     pollTimer_->start();
     emit connectionOpened(true, connectionDetail());
   } else if (!initialStateBatch_ && receiveInputChanges_ && previous >= 0 && previous != input &&

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "equalizer_profile.h"
+#include "video_aspect_mode.h"
 
 #include <QString>
 #include <QtGlobal>
@@ -74,6 +75,7 @@ struct PlaylistItemSettings {
   int nominalVolumeTenthsDb = kDefaultItemVolumeTenthsDb;
   int nominalAudioDelayFrames = 0; // 0 = OFF, 1 ... 6 at 30 fps.
   std::array<int, 3> nominalEqTenthsDb{}; // LOW, MID, HIGH; -150 ... +150.
+  VideoFraming framing;
 
   bool operator==(const PlaylistItemSettings &) const = default;
 };
@@ -106,6 +108,16 @@ struct PlaylistItemState {
 
   bool operator==(const PlaylistItemState &) const = default;
 };
+
+inline bool supportsVideoAspect(PlaylistSourceType source, PlaylistMediaType media) {
+  return source == PlaylistSourceType::File &&
+         (media == PlaylistMediaType::Video || media == PlaylistMediaType::StillImage);
+}
+
+inline VideoFraming effectiveVideoFraming(const PlaylistItemState &item) {
+  return supportsVideoAspect(item.sourceType, item.mediaType)
+             ? item.settings.framing : VideoFraming{};
+}
 
 // A repeated overlap must release the outgoing deck before the following one.
 // Durations below the supported fade minimum use a prepared CUT instead.

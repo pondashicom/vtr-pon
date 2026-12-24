@@ -22,7 +22,7 @@ public:
 private:
   friend class RolandRemoteProtocolTest;
   std::function<bool(const QByteArray &)> writeForTest_;
-  enum class Reply { None, Version, Program, Ack };
+  enum class Reply { None, Version, Program, BasicProgram, Ack };
   struct Command {
     QByteArray body;
     Reply reply = Reply::None;
@@ -51,6 +51,15 @@ private:
   void handleParameterValue(int value);
   void markReady();
   void observe(int input);
+  void queryProgram();
+  bool supportsBasicProgram() const;
+  int basicInput(const QByteArray &value) const;
+  void subscribeTally();
+  void fallbackBasic();
+  bool basicDisabled_ = false, subscriptionFailed_ = false;
+  bool subscriptionSent_ = false, hintPending_ = false;
+  QElapsedTimer lastHint_;
+  InputPacer pacer_;
   void poll();
   QByteArray statusQuery() const;
   void fail(const QString &detail, bool retry = true);

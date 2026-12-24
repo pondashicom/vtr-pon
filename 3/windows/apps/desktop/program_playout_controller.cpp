@@ -36,6 +36,17 @@ constexpr int kPowerPointNavigationRetryIntervalMs = 100;
 constexpr int kMaximumPowerPointNavigationRetries = 300;
 constexpr auto kFtbBlinkInterval = std::chrono::milliseconds{200};
 
+bool isSwitcherStandbyFile(const PlaylistItemState &item) {
+  return item.sourceType == PlaylistSourceType::File &&
+         (item.mediaType == PlaylistMediaType::Video ||
+          item.mediaType == PlaylistMediaType::StillImage);
+}
+
+bool canPrepareSelectedItem(const PlaylistModel &model, const PlaylistItemState &item) {
+  return !model.itemConversionInProgress(item.id) && !model.itemMediaOffline(item.id) &&
+         model.playlistMode(item.playlistNumber) != PlaylistMode::Bgm;
+}
+
 std::optional<qint64>
 timedStillEndPosition(const PlaylistItemState &item) {
   if (item.mediaType != PlaylistMediaType::StillImage ||
@@ -82,6 +93,7 @@ ProgramPlayoutController::ProgramPlayoutController(
   operations->connectInput(programPanel, &ProgramPanel::playbackRateRequested, A::ProgramPlaybackRate);
   connect(playlistPanel, &PlaylistPanel::selectionChanged, this,
           [this] {
+            ++switcherEpoch_;
             if (!internalAutoSelection_) {
               const QString reason = QStringLiteral("Playlist selection changed the standby item.");
               if (macroCueOwner_ || macroRequest_ || macroTransportRequest_)
@@ -290,7 +302,7 @@ ProgramPlayoutController::CueRequest
 ProgramPlayoutController::cueRequestFor(
     const PlaylistItemState &item) const {
   const bool timedStill = timedStillEndPosition(item).has_value();
-  return CueRequest{
+  CueRequest request = {
       item.id,
       item.filePath,
       item.displayName,
@@ -303,6 +315,8 @@ ProgramPlayoutController::cueRequestFor(
       timedStill ? qint64{0} : item.settings.inPointMs,
       timedStill ? std::nullopt : item.settings.outPointMs,
   };
+  request.framing = effectiveVideoFraming(item);
+  return request;
 }
 
 bool ProgramPlayoutController::isAvailable() const {
@@ -835,16 +849,64 @@ int ProgramPlayoutController::bgmPlaylistNumber() const {
   return bgmController_ ? bgmController_->activePlaylistNumber() : 0;
 }
 
+vtrpon::SwitcherFrame ProgramPlayoutController::switcherFrame() const {
+  return {playlistPanel_ ? playlistPanel_->selectedItemId() : 0, switcherEpoch_,
+          playlistModel_ ? playlistModel_->onAirItemId() : 0, player_.deckRevision(),
+          player_.renderedDeckRevision(), player_.presentedDeckRevision(),
+          switcherVideo_, switcherTaking_};
+}
+
+void ProgramPlayoutController::switcherOperation(bool taking, bool leaving) {
+  switcherTaking_ = taking;
+  switcherLeaving_ = leaving;
+}
+
+void ProgramPlayoutController::cancelSwitcherTake(bool hideStandby) {
+  if (pendingSwitcherTake_ && pendingSwitcherTake_ == pendingTakeItemId_)
+    pendingTakeItemId_.reset();
+  pendingSwitcherTake_.reset();
+  if (hideStandby && switcherStandby_) {
+    switcherStandby_ = false;
+    player_.showSilentStandby(false);
+  }
+}
+
+void ProgramPlayoutController::holdSwitcherPlayback() {
+  switcherHeld_ = switcherCanHold_;
+}
+
+void ProgramPlayoutController::resumeSwitcherPlayback() {
+  if (!switcherHeld_) return;
+  switcherHeld_ = false;
+  if (!shutdown_ && playlistModel_ && playlistModel_->onAirItemId()) playOnAir();
+}
+
 void ProgramPlayoutController::clearOnAir() {
+  if (switcherLeaving_ && (macroCueOwner_ || macroRequest_ || macroTransportRequest_ ||
+                           shutdown_ || pendingTakeItemId_)) return;
   failMacroReservation(QStringLiteral("OFF AIR released the macro standby reservation."));
   const quint64 previousOnAirItemId =
       playlistModel_ ? playlistModel_->onAirItemId() : 0;
-  const DualDeckPlayer::ClearMediaResult result = player_.clearMedia();
-  if (result != DualDeckPlayer::ClearMediaResult::Cleared) {
+  // Auto-selection can finish preparing the next clip while the final frame
+  // is still on air. Only the switcher's leave event may expose that cue.
+  bool keptStandby = false;
+  if (switcherLeaving_ && previousOnAirItemId && playlistPanel_ && cue_ &&
+      !cueReplacementPending_ && !nextTransition_.itemId) {
+    const auto selected = playlistPanel_->selectedItemState();
+    if (selected && selected->id != previousOnAirItemId && isSwitcherStandbyFile(*selected) &&
+        canPrepareSelectedItem(*playlistModel_, *selected) && cueRequestFor(*selected) == *cue_) {
+      keptStandby = player_.clearToSilentStandby();
+    }
+  }
+  if (!keptStandby && player_.clearMedia() != DualDeckPlayer::ClearMediaResult::Cleared) {
     showWarning(QStringLiteral(
         "Failed to switch OFF AIR. The playback state was not changed."));
     return;
   }
+  ++switcherEpoch_;
+  pendingSwitcherTake_.reset();
+  switcherHeld_ = switcherVideo_ = false;
+  switcherStandby_ = keptStandby;
   resetFtb();
   resetItemFadeState();
   onAirTimedStillRestorePending_ = false;
@@ -855,12 +917,14 @@ void ProgramPlayoutController::clearOnAir() {
   seekLockTicks_ = 0;
   pendingCue_.reset();
   cueReplacementPending_ = false;
-  cue_.reset();
+  if (!keptStandby) {
+    cue_.reset();
+    lastCueStatus_ = DualDeckPlayer::CueStatus::Empty;
+  }
   pendingTakeItemId_.reset();
   clearPendingPowerPointNavigation();
   resetNextTransitionState();
   onAirStateMachine_.reset();
-  lastCueStatus_ = DualDeckPlayer::CueStatus::Empty;
   if (programPanel_) {
     programPanel_->setTimelineDuration(-1);
     programPanel_->setTimelinePosition(0);
@@ -878,7 +942,7 @@ void ProgramPlayoutController::clearOnAir() {
     programPanel_->monitorWindow()->repaint();
   }
   if (playlistModel_) {
-    playlistModel_->clearCueItem();
+    if (!keptStandby) playlistModel_->clearCueItem();
     playlistModel_->clearOnAirItem();
   }
   if (previousOnAirItemId != 0) {
@@ -889,11 +953,21 @@ void ProgramPlayoutController::clearOnAir() {
   if (videoWindow_) {
     videoWindow_->repaint();
   }
-  selectNextItemAfterOnAir(previousOnAirItemId);
+  if (switcherLeaving_ && previousOnAirItemId && playlistPanel_) {
+    // Keep an explicit operator selection. Only advance if still on the old clip.
+    if (playlistPanel_->selectedItemId() == previousOnAirItemId) {
+      QScopedValueRollback<bool> automatic(internalAutoSelection_, true);
+      (void)playlistPanel_->selectNextItemAfter(previousOnAirItemId);
+    }
+    switcherStandby_ = playlistPanel_->selectedItemId() != previousOnAirItemId;
+  } else {
+    selectNextItemAfterOnAir(previousOnAirItemId);
+  }
   scheduleSelectedItemCue();
 }
 
 void ProgramPlayoutController::takeSelectedPlaylistItemOnAir() {
+  pendingSwitcherTake_.reset();
   interruptMacroReservation(QStringLiteral("Manual ON AIR replaced the macro standby reservation."));
   if (!playlistPanel_ || !playlistModel_) {
     return;
@@ -935,6 +1009,7 @@ void ProgramPlayoutController::takeSelectedPlaylistItemOnAir() {
   if (!cue_ || *cue_ != request) {
     if (cueReplacementPending_ && pendingCue_ && *pendingCue_ == request) {
       pendingTakeItemId_ = selected->id;
+      if (switcherTaking_) pendingSwitcherTake_ = selected->id;
       return;
     }
     pendingTakeItemId_.reset();
@@ -951,6 +1026,7 @@ void ProgramPlayoutController::takeSelectedPlaylistItemOnAir() {
     return;
   }
   pendingTakeItemId_ = selected->id;
+  if (switcherTaking_) pendingSwitcherTake_ = selected->id;
 }
 
 bool ProgramPlayoutController::takeCueOnAir(const PlaylistItemState &item) {
@@ -1080,7 +1156,16 @@ bool ProgramPlayoutController::takeCueOnAir(const PlaylistItemState &item,
   lastCueStatus_ = DualDeckPlayer::CueStatus::Empty;
   playlistModel_->clearCueItem();
   playlistModel_->setOnAirItemId(item.id);
+  ++switcherEpoch_;
+  pendingSwitcherTake_.reset();
+  switcherStandby_ = switcherHeld_ = false;
+  switcherVideo_ = !live && (item.mediaType == PlaylistMediaType::Video ||
+                              item.mediaType == PlaylistMediaType::StillImage);
+  switcherCanHold_ = switcherVideo_ && item.mediaType == PlaylistMediaType::Video &&
+                     *startMode == PlaylistStartMode::Play && !macroRequest_ &&
+                     !player_.crossfadeActive() && !item.settings.fadeInEnabled;
   emit onAirChanged(true);
+  switcherCanHold_ = false;
   refreshOnAirEndModePresentation();
   crossfadeOutgoingItemId_ =
       player_.crossfadeActive() && outgoingItemId != item.id
@@ -1098,7 +1183,7 @@ bool ProgramPlayoutController::takeCueOnAir(const PlaylistItemState &item,
   if (onAirTimedStillClock_.active()) {
     audioController_.setActive(false);
     clearFault();
-  } else if (live || *startMode == PlaylistStartMode::Play) {
+  } else if (!switcherHeld_ && (live || *startMode == PlaylistStartMode::Play)) {
     if (!player_.play()) {
       playbackStarted = false;
       if (player_.crossfadeActive()) {
@@ -1269,10 +1354,7 @@ void ProgramPlayoutController::scheduleSelectedItemCue() {
   }
   const auto selected = playlistPanel_->selectedItemState();
   const std::optional<CueRequest> requestedCue =
-      selected && !playlistModel_->itemConversionInProgress(selected->id) &&
-              !playlistModel_->itemMediaOffline(selected->id) &&
-              playlistModel_->playlistMode(selected->playlistNumber) !=
-                  PlaylistMode::Bgm &&
+      selected && canPrepareSelectedItem(*playlistModel_, *selected) &&
               (allowSameItemOnAirRetake_ ||
                selected->id != playlistModel_->onAirItemId())
           ? std::optional<CueRequest>{cueRequestFor(*selected)}
@@ -1311,6 +1393,7 @@ void ProgramPlayoutController::scheduleCueRequest(
     }
     return;
   }
+  if (switcherStandby_) player_.showSilentStandby(false);
   pendingCue_ = requestedCue;
   if (pendingTakeItemId_ &&
       (!pendingCue_ || *pendingTakeItemId_ != pendingCue_->itemId)) {
@@ -1399,13 +1482,14 @@ void ProgramPlayoutController::beginPendingCue() {
         QStringLiteral("This input type is not yet supported for ON AIR playout."));
     return;
   }
-  const DualDeckPlayer::DeckSource source{
+  const DualDeckPlayer::DeckSource source = {
       *deckSourceType,
       pendingCue_->path,
       pendingCue_->audioDeviceId,
       pendingCue_->inPointMs,
       pendingCue_->outPointMs.value_or(-1),
       pendingCue_->playbackRate,
+      pendingCue_->framing,
   };
   const bool cueSucceeded = player_.cue(source);
   if (!cueSucceeded) {
@@ -1453,7 +1537,15 @@ void ProgramPlayoutController::updateCueUi() {
         selected ? cueRequestFor(*selected) : CueRequest{};
     if (pendingTakeItemId_ && *pendingTakeItemId_ == cue_->itemId && selected &&
         selectedRequest == *cue_) {
+      QScopedValueRollback<bool> remote(switcherTaking_,
+          pendingSwitcherTake_ && *pendingSwitcherTake_ == selected->id);
       takeCueOnAir(*selected);
+      pendingSwitcherTake_.reset();
+    } else if (switcherStandby_ && !macroCueOwner_ && selected &&
+               !playlistModel_->onAirItemId() && selectedRequest == *cue_ &&
+               isSwitcherStandbyFile(*selected)) {
+      if (!player_.showSilentStandby(true))
+        lastCueStatus_ = DualDeckPlayer::CueStatus::Empty;
     }
   } else if (status == DualDeckPlayer::CueStatus::Error) {
     const auto failedId = cue_->itemId;
@@ -2628,6 +2720,7 @@ void ProgramPlayoutController::updatePowerPointNavigationUi() {
 }
 
 void ProgramPlayoutController::playOnAir() {
+  switcherHeld_ = false;
   if (nextTransition_.mode == PlaylistEndMode::Repeat) {
     nextTransition_.paused = false;
     if (nextTransition_.due) {
@@ -2745,6 +2838,7 @@ void ProgramPlayoutController::playOnAir() {
 }
 
 void ProgramPlayoutController::pauseOnAir() {
+  switcherHeld_ = false;
   if (nextTransition_.mode == PlaylistEndMode::Repeat) {
     nextTransition_.paused = true;
   }

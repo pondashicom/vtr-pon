@@ -115,6 +115,72 @@ try {
     Assert (-not (Remove-CameraDll $path)) 'An already removed DLL requested restart'
     $results += 'Repeated cleanup of an absent DLL succeeds without restart'
 
+    # Exercise the actual update helper with a different, still loadable image.
+    $updatedSource = Join-Path $testRoot 'updated-camera.dll'
+    Copy-Item -LiteralPath $CameraDll -Destination $updatedSource
+    $stream = [IO.File]::Open($updatedSource, [IO.FileMode]::Append)
+    try { $stream.WriteByte(90) } finally { $stream.Dispose() }
+    $originalHash = (Get-FileHash -LiteralPath $CameraDll).Hash
+    $updatedHash = (Get-FileHash -LiteralPath $updatedSource).Hash
+    Assert (-not (Install-CameraDll $CameraDll $path)) 'Fresh installation requested a restart'
+    Assert (-not (Install-CameraDll $updatedSource $path)) 'Idle update requested a restart'
+    Assert ((Get-FileHash -LiteralPath $path).Hash -eq $updatedHash) 'Idle update did not install the new DLL'
+    Remove-Item -LiteralPath $path
+    $results += 'Fresh installation and a different idle DLL update succeed without restart'
+
+    Copy-Item -LiteralPath $CameraDll -Destination $path
+    $module = [VtrPonCameraUninstallTest]::LoadLibraryEx($path, [IntPtr]::Zero, 1)
+    Assert ($module -ne [IntPtr]::Zero) 'Could not map the update test DLL'
+    $scheduledBefore = $script:scheduled.Count
+    Assert (-not (Install-CameraDll $CameraDll $path)) 'An identical mapped DLL requested a restart'
+    Assert ($script:scheduled.Count -eq $scheduledBefore) 'An identical DLL was retired'
+    # This was the update failure: exclusive write access to a retained image.
+    $failed = $false
+    try { Wait-CameraFilesIdle @($path) -Attempts 1 } catch { $failed = $true }
+    Assert $failed 'Fixture did not reproduce the old exclusive-write failure'
+    Assert (Install-CameraDll $updatedSource $path) 'Mapped update did not request a restart'
+    Assert ((Get-FileHash -LiteralPath $path).Hash -eq $updatedHash) 'Mapped update did not install the new DLL'
+    Assert ($script:scheduled.Count -eq $scheduledBefore + 1) 'Mapped update did not schedule its old image'
+    $retired = $script:scheduled[-1]
+    Assert ($retired -ne $path -and (Test-Path -LiteralPath $retired)) 'Mapped update scheduled the new DLL'
+    Assert ((Get-FileHash -LiteralPath $retired).Hash -eq $originalHash) 'Retired DLL is not the previous image'
+    [VtrPonCameraUninstallTest]::FreeLibrary($module) | Out-Null
+    $module = [IntPtr]::Zero
+    Remove-Item -LiteralPath $retired
+    Assert ((Get-FileHash -LiteralPath $path).Hash -eq $updatedHash) 'Old-image cleanup damaged the update'
+    Remove-Item -LiteralPath $path
+    $results += 'An identical retained DLL is kept; a different retained DLL updates and survives old-image cleanup'
+
+    Copy-Item -LiteralPath $CameraDll -Destination $path
+    $module = [VtrPonCameraUninstallTest]::LoadLibraryEx($path, [IntPtr]::Zero, 1)
+    Assert ($module -ne [IntPtr]::Zero) 'Could not map the update rollback fixture'
+    $script:failScheduling = $true
+    $failed = $false
+    try { Install-CameraDll $updatedSource $path | Out-Null } catch {
+        $failed = $_.ToString().Contains('Injected restart-scheduling failure')
+    }
+    $script:failScheduling = $false
+    Assert $failed 'Update scheduling failure was not reported'
+    Assert ((Get-FileHash -LiteralPath $path).Hash -eq $originalHash) 'Failed update did not restore the previous DLL'
+    Assert (@(Get-ChildItem -LiteralPath $testRoot -File).Count -eq 2) 'Failed update left staging or retirement files'
+    [VtrPonCameraUninstallTest]::FreeLibrary($module) | Out-Null
+    $module = [IntPtr]::Zero
+    Remove-Item -LiteralPath $path
+    $results += 'Update scheduling failure restores the previous DLL and removes the staged replacement'
+
+    Copy-Item -LiteralPath $CameraDll -Destination $path
+    $held = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    $failed = $false
+    try { Install-CameraDll $updatedSource $path | Out-Null } catch { $failed = $true }
+    Assert $failed 'An unrenameable DLL update was accepted'
+    Assert ((Get-FileHash -LiteralPath $path).Hash -eq $originalHash) 'An unrenameable DLL update changed the original'
+    Assert (@(Get-ChildItem -LiteralPath $testRoot -File).Count -eq 2) 'Rejected update left a staged replacement'
+    $held.Dispose()
+    $held = $null
+    Remove-Item -LiteralPath $path
+    Remove-Item -LiteralPath $updatedSource
+    $results += 'A separate handle blocking DLL retirement rejects the update and preserves the original'
+
     if ($TestNativeRestartScheduling) {
         # Exercise the real API and inspect its actual source/empty-target pair.
         # Never edit existing queue entries. The unique fixture entry is harmless

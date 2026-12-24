@@ -87,7 +87,7 @@ Type: files; Name: "{userdesktop}\VTR-PON.lnk"
 [Code]
 var
   CameraRegistrationFailed: Boolean;
-  CameraRemovalNeedsRestart: Boolean;
+  CameraNeedsRestart: Boolean;
   DesktopShortcutCheckBox: TNewCheckBox;
 
 procedure InitializeWizard;
@@ -106,6 +106,9 @@ begin
     DesktopShortcutCheckBox.Left := WizardForm.FinishedLabel.Left;
     DesktopShortcutCheckBox.Top := WizardForm.FinishedLabel.Top +
       WizardForm.FinishedLabel.Height + ScaleY(16);
+    if WizardForm.NoRadio.Visible then
+      DesktopShortcutCheckBox.Top := WizardForm.NoRadio.Top +
+        WizardForm.NoRadio.Height + ScaleY(16);
     DesktopShortcutCheckBox.Width := WizardForm.FinishedLabel.Width;
   end;
 end;
@@ -163,10 +166,10 @@ begin
       CameraCommand(Action), '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Log('Virtual camera ShellExec started=' + IntToStr(Ord(Started)) +
       ' result=' + IntToStr(ResultCode));
-  if Started and (Action = 'Uninstall') and (ResultCode = 3010) then
+  if Started and (ResultCode = 3010) then
   begin
-    CameraRemovalNeedsRestart := True;
-    Log('Virtual camera removal completed; retired DLL cleanup requires restart.');
+    CameraNeedsRestart := True;
+    Log('Virtual camera ' + Action + ' completed; retired DLL cleanup requires restart.');
     Exit;
   end;
   if not Started or (ResultCode <> 0) then
@@ -202,5 +205,10 @@ end;
 
 function UninstallNeedRestart: Boolean;
 begin
-  Result := CameraRemovalNeedsRestart;
+  Result := CameraNeedsRestart;
+end;
+
+function NeedRestart: Boolean;
+begin
+  Result := CameraNeedsRestart;
 end;

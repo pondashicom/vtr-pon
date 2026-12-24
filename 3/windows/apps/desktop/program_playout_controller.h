@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dual_deck_player.h"
+#include "switcher_input_sync.h"
 #include "language_text.h"
 #include "playlist_item.h"
 #include "playlist_item_playout_state_machine.h"
@@ -26,7 +27,7 @@ class UvcAudioMappingStore;
 class UvcSourceSessionManager;
 class QWidget;
 
-class ProgramPlayoutController final : public QObject {
+class ProgramPlayoutController final : public QObject, public vtrpon::SwitcherPlayout {
   Q_OBJECT
 
 public:
@@ -114,6 +115,8 @@ private:
     qint64 inPointMs = 0;
     std::optional<qint64> outPointMs = std::nullopt;
     double playbackRate = 1.0;
+    // Part of the preparation key: changing it re-prepares the CUE deck.
+    VideoFraming framing;
 
     bool operator==(const CueRequest &) const = default;
   };
@@ -260,6 +263,19 @@ private:
   NextTransitionState nextTransition_;
   NextTransitionState nextDskTransition_;
   std::optional<CueRequest> dskCue_ = std::nullopt;
+  vtrpon::SwitcherFrame switcherFrame() const override;
+  void switcherOperation(bool taking, bool leaving) override;
+  void cancelSwitcherTake(bool hideStandby) override;
+  void holdSwitcherPlayback() override;
+  void resumeSwitcherPlayback() override;
+  quint64 switcherEpoch_ = 0;
+  std::optional<quint64> pendingSwitcherTake_;
+  bool switcherTaking_ = false;
+  bool switcherLeaving_ = false;
+  bool switcherStandby_ = false;
+  bool switcherVideo_ = false;
+  bool switcherCanHold_ = false;
+  bool switcherHeld_ = false;
   std::optional<quint64> pendingTakeItemId_ = std::nullopt;
   std::optional<PowerPointNavigationCommand>
       pendingPowerPointNavigation_ = std::nullopt;

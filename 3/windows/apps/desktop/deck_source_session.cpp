@@ -1,5 +1,6 @@
 #include "decklink.h"
 #include "deck_source_session.h"
+#include "gst_video_aspect.h"
 #include "live_audio_source.h"
 #include "wasapi_raw_audio_source.h"
 #include <mutex>
@@ -40,6 +41,8 @@ bool canUseD3d11VideoPath()
     return hasElementFactory("d3d11convert")
         && hasElementFactory("d3d11upload")
         && hasElementFactory("videoconvert")
+        && hasElementFactory("deinterlace")
+        && hasElementFactory("aspectratiocrop")
         && hasElementFactory("appsink");
 #else
     return false;
@@ -181,6 +184,11 @@ bool DeckSourceSession::initialize(int deckIndex, int width, int height,
         return false;
     }
 
+#ifdef _WIN32
+    guint flags = 0;
+    g_object_get(playbin_, "flags", &flags, nullptr);
+    g_object_set(playbin_, "flags", flags | vtrpon::kPlayNativeVideo, nullptr);
+#endif
     g_object_set(playbin_,
                  "video-sink", videoOutput,
                  "audio-sink", audioOutput,
@@ -203,7 +211,7 @@ GstElement *DeckSourceSession::makeVideoOutput(const QString &deckName)
 {
 #ifdef _WIN32
     if (!canUseD3d11VideoPath()) {
-        qWarning() << "Required D3D11 appsink elements are unavailable";
+        qWarning() << "Required D3D11, deinterlace, aspectratiocrop or appsink elements are unavailable";
         return nullptr;
     }
 
@@ -213,9 +221,11 @@ GstElement *DeckSourceSession::makeVideoOutput(const QString &deckName)
         + QStringLiteral("-video-appsink");
     const QString description = QStringLiteral(
         "queue name=%1 max-size-buffers=2 max-size-bytes=0 "
-        "max-size-time=0 ! videoconvert ! d3d11upload ! "
+        "max-size-time=0 ! videoconvert ! deinterlace ! "
+        "aspectratiocrop name=aspect-crop aspect-ratio=0/1 ! "
+        "d3d11upload ! "
         "video/x-raw(memory:D3D11Memory) ! "
-        "d3d11convert add-borders=true border-color=0 ! "
+        "d3d11convert name=aspect-scale add-borders=true border-color=0 ! "
         "video/x-raw(memory:D3D11Memory),format=RGBA,"
         "width=%3,height=%4,pixel-aspect-ratio=1/1 ! "
         "appsink name=%2 max-buffers=2 leaky-type=downstream "
@@ -878,7 +888,8 @@ bool DeckSourceSession::releasePdfAfterDetach(const QString &operation, bool non
 #endif
 
 bool DeckSourceSession::prepareFile(const QString &filePath, qint64 inPointMs,
-             qint64 outPointMs, double playbackRate)
+                                    qint64 outPointMs, double playbackRate,
+                                    VideoFraming framing)
 {
     if (filePath.isEmpty() || inPointMs < 0 || !std::isfinite(playbackRate)
         || playbackRate <= 0.0
@@ -901,6 +912,7 @@ bool DeckSourceSession::prepareFile(const QString &filePath, qint64 inPointMs,
     inPointMs_ = inPointMs;
     outPointMs_ = outPointMs;
     playbackRate_ = playbackRate;
+    framing_ = framing;
 
     preparationState_ = PreparationState::Loading;
     preparationError_.clear();
@@ -1114,7 +1126,7 @@ DeckSourceSession::PreparationResult DeckSourceSession::prepare(
     switch (source.type) {
     case DualDeckPlayer::DeckSource::Type::File:
         succeeded = prepareFile(source.locator, source.inPointMs, source.outPointMs,
-                                source.playbackRate); break;
+                                source.playbackRate, source.framing); break;
     case DualDeckPlayer::DeckSource::Type::Uvc:
         succeeded = prepareUvc(source.locator, source.audioDeviceId, itemVolume, audioClock); break;
     case DualDeckPlayer::DeckSource::Type::PowerPoint:
@@ -1599,6 +1611,16 @@ void DeckSourceSession::refreshPreparationState()
         return;
     }
     if (fileRequest_) {
+        // The playbin may have been replaced since prepareFile(); configure
+        // the graph that is about to open this item.
+#ifdef _WIN32
+        if (!vtrpon::applyVideoFraming(playbin_, framing_, outputWidth_, outputHeight_)) {
+            fileRequest_.reset();
+            preparationState_ = PreparationState::Error;
+            preparationError_ = QStringLiteral("Could not configure the ON AIR video aspect ratio.");
+            return;
+        }
+#endif
         filePreparation_ = AsyncFilePreparation::start(playbin_, *fileRequest_,
             static_cast<int>(preparationDeadline_.remainingTime()));
         fileRequest_.reset();

@@ -1,12 +1,13 @@
 #pragma once
 
+#include "audio_output_settings.h"
+
 #include <QObject>
 #include <QSet>
 #include <QString>
 
 #include <optional>
 
-class AudioOutputDeviceMonitor;
 class EditSessionController;
 class PlaylistModel;
 class ProgramPlayoutController;
@@ -23,7 +24,7 @@ public:
                          QObject *parent = nullptr);
 
   void applySavedSettings();
-  void programOutputSelectionChanged(const QString &id);
+  void programOutputSelectionChanged(const QString &id, bool retry);
   void pflOutputSelectionChanged(const QString &id);
   void requestShutdown();
   bool shutdownComplete() const;
@@ -51,6 +52,7 @@ private:
   AudioOutputDeviceMonitor *audioOutputMonitor_ = nullptr;
   QSet<QString> missingAudioOutputs_;
   QString lastAudioOutputFailure_;
+  vtrpon::ProgramOutputRetry programRetry_;
   std::optional<QString> pendingPflDevice_ = std::nullopt;
   std::optional<PflRoute> pendingPflConfirmation_ = std::nullopt;
   std::optional<PflRoute> approvedPflRoute_ = std::nullopt;

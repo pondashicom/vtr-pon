@@ -4,7 +4,9 @@
 #include <QPointer>
 #include <QString>
 #include <QMap>
+#include "atem_connection.h"
 #include "roland_switcher_profiles.h"
+#include "switcher_input_sync.h"
 #include "switcher_check_session.h"
 #include <functional>
 #include <memory>
@@ -31,10 +33,17 @@ struct SwitcherControlSettings {
   bool takeOnAirWhenProgramSelected = false;
   bool ftbFollowsProgram = false;
   bool atemEnabled = false;
+  AtemConnection atemConnection;
   int atemSourceNumber = 1;
   bool atemTakeProgramWhenOnAir = false;
   bool atemTakeOnAirWhenProgramSelected = false;
   bool atemFtbFollowsProgram = false;
+
+  QMap<QString, SwitcherTiming> timingProfiles;
+  QString timingKey() const {
+    return atemEnabled ? QStringLiteral("atem") : QString::fromLatin1(rolandSwitcherProfile(rolandModel).id);
+  }
+  SwitcherTiming timing() const { return timingProfiles.value(timingKey()); }
 
   bool operator==(const SwitcherControlSettings &) const = default;
 };
@@ -50,6 +59,15 @@ class SwitcherDevice : public QObject {
 public:
   explicit SwitcherDevice(QObject *parent = nullptr) : QObject(parent) {}
 
+  // Set on the worker thread before open. Standalone adapters default to
+  // legacy polling, including when loaded by a protocol-only test.
+  virtual void configureInputSync(int mode) { inputSync_ = mode; }
+  int inputSync() const { return inputSync_; }
+
+private:
+  int inputSync_ = 0;
+
+public:
   virtual bool open(QString *errorDetail = nullptr) = 0;
   // Asynchronous adapters publish readiness (including reconnects) themselves.
   virtual bool opensAsynchronously() const { return false; }
@@ -62,6 +80,8 @@ public:
 
 signals:
   void connectionOpened(bool ready, const QString &detail);
+  void programInputBaseline(int sourceNumber);
+  void inputDetected(int sourceNumber, QElapsedTimer detected);
   void programInputChanged(int sourceNumber);
   void errorOccurred(const QString &detail);
   void diagnosticEvent(const QString &kind, const QString &detail);
@@ -98,6 +118,21 @@ private slots:
 
 private:
   friend class SwitcherControlTest;
+  void dispatchTake();
+  void requestInput();
+  void checkFrame();
+  void cancelSync(bool hideStandby);
+  void timingEvent(const QString &event);
+  SwitcherPlayout *playout_ = nullptr;
+  QTimer delayedTake_;
+  QTimer frameCheck_;
+  QTimer delayedSwitch_;
+  QElapsedTimer inputTime_;
+  QElapsedTimer takeTime_;
+  SwitcherFrame target_;
+  bool matched_ = false;
+  bool waitingForOutput_ = false;
+  bool rendered_ = false;
   void rebuildDevice();
   void reportDeviceError(const QString &detail);
   void setConnectionState(bool ready, const QString &detail);

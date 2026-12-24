@@ -675,9 +675,12 @@ public:
 
     void releaseProgramDeck(int deckIndex)
     {
-        deckRequests_.remove(deckIndex);
+        const bool cancelled = deckRequests_.remove(deckIndex) != 0;
         const QString devicePath = deckDevicePaths_.take(deckIndex);
         if (devicePath.isEmpty()) {
+            // refreshPreparation clears and reissues the same pending request
+            // synchronously. Only an unclaimed input on the next poll is idle.
+            if (cancelled) recheckDeckDemand_ = true;
             return;
         }
         updateProgramValves(devicePath);
@@ -727,7 +730,9 @@ public:
         updateEditValve(previous);
         if (!devicePath.isEmpty()) {
             QString detail;
-            if (!ensureSource(devicePath, &detail) && !detail.isEmpty())
+            // A scheduled retry is not another failed open. Keep its original
+            // deadline even when the operator switches away and back to EDIT.
+            if (!waitingToRetry(devicePath) && !ensureSource(devicePath, &detail) && !detail.isEmpty())
                 reportSourceFailure(devicePath, detail);
             updateEditValve(devicePath);
         }
@@ -946,6 +951,10 @@ private:
         QString *errorDetail = &session->errorDetail;
         const bool deckLink = vtrpon::isDeckLinkSource(session->devicePath);
         const bool network = deckLink || vtrpon::isNetworkVideoSource(session->devicePath);
+#ifdef VTRPON_UVC_TEST_KS
+        // The recovery test registers both source factories with the same synthetic IDs.
+        const QString capturePath = session->devicePath;
+#else
         const QString capturePath = session->useKs ? ksDevicePath(session->devicePath)
                                                    : session->devicePath;
         if (capturePath.isEmpty()) {
@@ -964,6 +973,7 @@ private:
             }
             gst_object_unref(plugin);
         }
+#endif
         if (!network)
             qInfo().noquote() << "UVC_CAPTURE input" << (session->useKs ? "vtrponksvideosrc" : "mfvideosrc")
                               << capturePath;
@@ -1156,6 +1166,7 @@ private:
     {
         QSet<QString> usedDevicePaths = previewDevicePaths_;
         if (!editDevicePath_.isEmpty()) usedDevicePaths.insert(editDevicePath_);
+        for (const auto &path : deckRequests_) usedDevicePaths.insert(path);
         for (auto it = deckDevicePaths_.cbegin();
              it != deckDevicePaths_.cend(); ++it) {
             usedDevicePaths.insert(it.value());
@@ -1313,12 +1324,18 @@ private:
                 const QString busError = pollBus(*job->session);
                 handleInputError(job->session, job->session->mfOpenHresult || busError.isEmpty()
                     ? job->session->errorDetail : busError);
+            } else if (healthyDevicePaths_.contains(path) && !previewDevicePaths_.contains(path)) {
+                // A reopened input keeps its previous availability, so it will
+                // skip the first-frame cleanup below. Its last consumer may
+                // have gone away while the worker was opening the device.
+                releaseUnusedSessions();
             }
         }
         if (shutDown_) {
             if (shutdownComplete()) busTimer_.stop();
             return;
         }
+        if (std::exchange(recheckDeckDemand_, false)) releaseUnusedSessions();
         // Reacquire a preview only after its previous capture has fully stopped.
         // Failed sessions remain quarantined and cannot reopen the same device.
         for (const auto &path : retirements_.keys()) {
@@ -1365,6 +1382,9 @@ private:
                     gst_object_unref(pad);
                 }
                 healthyDevicePaths_.insert(session->devicePath);
+                // KS delivered a frame. A subsequent interruption starts a
+                // fresh retry cycle, not a failure of the initial MF/KS pair.
+                resourceRecovery_.remove(session->devicePath);
                 bandwidthBlockedHubs_.remove(session->devicePath);
                 failedDevicePaths_.remove(session->devicePath);
                 retryAfterMs_.remove(session->devicePath);
@@ -1589,6 +1609,7 @@ private:
     QHash<QString, std::shared_ptr<Session>> sessions_;
     QHash<int, QString> deckDevicePaths_;
     QHash<int, QString> deckRequests_;
+    bool recheckDeckDemand_ = false;
     QHash<QString, QString> preferredDeckLinkPaths_;
     QString editDevicePath_;
     QSet<QString> previewDevicePaths_;

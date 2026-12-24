@@ -38,7 +38,7 @@ def main() -> int:
     if license_version != version:
         raise RuntimeError("License inventory version mismatch")
     required_elements = {"playbin", "scaletempo", "deinterlace",
-                         "d3d11upload", "d3d11convert",
+                         "aspectratiocrop", "d3d11upload", "d3d11convert",
                          "appsink", "audiomixer", "wasapi2sink", "id3demux"}
     packaged_elements = {entry["element"] for entry in manifest["gstreamerElements"]}
     if not required_elements <= packaged_elements:

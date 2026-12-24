@@ -104,6 +104,21 @@ public:
   }
   static void run() {
     runLanUsbModels(); runParameterMaps();
+    for (auto model : {RolandSwitcherModel::Vr4Hd, RolandSwitcherModel::V1Hd, RolandSwitcherModel::V1Sdi}) {
+      RolandV8HdMidiSwitcher hints(model, {}, true);
+      hints.configureInputSync(1);
+      int requests = 0, takes = 0;
+      hints.writeForTest_ = [&](const QByteArray &) { ++requests; return true; };
+      QObject::connect(&hints, &SwitcherDevice::programInputChanged, &hints, [&](int) { ++takes; });
+      hints.observeInput(1);
+      hints.inputHint(0xb0, 15, 1);
+      check(!requests && !takes, "composition CC cannot trigger input selection");
+      const auto status = model == RolandSwitcherModel::Vr4Hd ? 0xb0 : 0xc0;
+      const auto index = model == RolandSwitcherModel::Vr4Hd ? 14 : 1;
+      hints.inputHint(status, index, 1);
+      hints.inputHint(status, index, 1);
+      check(requests == 1 && !takes && hints.queryPending_, "MIDI hints coalesce, waiting for confirmed PGM");
+    }
     {
       RolandV8HdMidiSwitcher failed(true); failed.modelReady_=true;
       int failures=0; QObject::connect(&failed,&SwitcherDevice::connectionOpened,&failed,[&](bool ok,const QString &) { if(!ok) ++failures; });
@@ -271,6 +286,65 @@ public:
     }
   }
   static void runScalarState() {
+    InputPacer pacer;
+    int interval = pacer.next(75, 50, 60);
+    check(interval == 150, "slow status doubles the polling period");
+    for (int n = 0; n < 48; ++n) interval = pacer.next(interval, 50, 5);
+    check(interval == 50 && pacer.next(500, 50, 495) == 500, "adaptive polling is bounded");
+    for (auto model : {RolandSwitcherModel::V160Hd, RolandSwitcherModel::V80Hd,
+                       RolandSwitcherModel::V1_4K, RolandSwitcherModel::Vr6Hd, RolandSwitcherModel::Vr120Hd}) {
+      RolandModelSettings config;
+      config.sourceNumber = 2;
+      RolandRemoteSwitcher fast(model, config, true);
+      fast.configureInputSync(1);
+      fast.active_ = true;
+      fast.firmwareVersion_ = "0.99";
+      check(!fast.supportsBasicProgram(), "older firmware retains RQH");
+      fast.firmwareVersion_ = model == RolandSwitcherModel::V160Hd ? "3.5" :
+          model == RolandSwitcherModel::V80Hd ? "1.30.207" :
+          model == RolandSwitcherModel::V1_4K ? "1.00" : "2.20";
+      QList<QByteArray> writes;
+      QList<int> inputs;
+      fast.writeForTest_ = [&](const QByteArray &wire) { writes.append(wire); return true; };
+      QObject::connect(&fast, &SwitcherDevice::programInputChanged, &fast, [&](int input) { inputs.append(input); });
+      fast.queryProgram(); settle(5);
+      check(writes.size() == 1 && writes.first().startsWith("QPGM;"), "one basic PGM query");
+      fast.receive(frame("PGM:HDMI1,INPUT2"));
+      check(!fast.ready_ && inputs.isEmpty(), "data alone does not arm a take");
+      fast.receive(frame("ACK")); settle(5);
+      check(fast.ready_ && inputs.isEmpty() && writes.size() == 1, "silent baseline without subscription");
+      fast.poll(); settle(5);
+      fast.receive(frame("ACK"));
+      check(inputs.isEmpty(), "ACK alone never takes");
+      fast.receive(frame("PGM:HDMI2,INPUT4")); settle(5);
+      check(inputs == QList<int>{2}, "physical source wins over reassigned button");
+      fast.configureInputSync(2);
+      fast.subscribeTally(); settle(5);
+      if (model == RolandSwitcherModel::Vr6Hd || model == RolandSwitcherModel::Vr120Hd) {
+        check(writes.size() == 2, "no unsupported tally subscription");
+        fast.poll();
+      } else {
+        check(writes.last().startsWith("DTH:0C0100,01;"), "explicit tally opt-in");
+        fast.receive(frame("ACK")); settle(5);
+        fast.receive(frame("DTH:0C0000,01"));
+      }
+      settle(5);
+      check(writes.last().startsWith("QPGM;") && inputs.size() == 1, "hint requests PGM without taking");
+      fast.receive(frame("PGM:HDMI2")); fast.receive(frame("ACK")); settle(5);
+      check(inputs.size() == 1, "duplicate PGM is ignored");
+      fast.poll(); settle(5);
+      fast.receive(frame("PGM:INPUT2")); fast.receive(frame("ACK")); settle(5);
+      check(writes.last().startsWith("RQH:") && inputs.size() == 1, "ambiguous source falls back to RQH");
+      fast.close();
+      fast.active_ = true;
+      fast.basicDisabled_ = false;
+      fast.firmwareVersion_ = "4.00";
+      fast.queryProgram(); settle(5);
+      fast.responseTimeout();
+      check(fast.basicDisabled_ && fast.reconnect_.isActive(), "late ACK isolated by reconnect with RQH fallback");
+      fast.close();
+    }
+
     RolandModelSettings settings; settings.sourceNumber=2;
     RolandRemoteSwitcher device(RolandSwitcherModel::V80Hd,settings,true);
     QList<QByteArray> sent; QList<int> changes;

@@ -42,6 +42,8 @@ GST_ELEMENTS = (
     "matroskademux", "avidemux", "wavparse", "flacdec", "oggdemux",
     "vorbisdec", "opusdec", "mpegaudioparse", "mpg123audiodec",
     "id3demux",
+    # Per-item Fill aspect mode (gst-plugins-good videocrop, LGPL).
+    "aspectratiocrop",
 )
 # Typefind factories are plug-in features, not GstElement factories. Discoverer
 # needs them before any playlist file can be classified.
@@ -49,7 +51,8 @@ GST_PLUGINS = ("typefindfunctions",)
 # Startup and common audio playback depend on these. Keep this independent
 # from GST_ELEMENTS so a missing entry fails before an installer is produced.
 REQUIRED_ELEMENTS = (
-    "playbin", "scaletempo", "deinterlace", "d3d11upload", "d3d11convert", "appsink",
+    "playbin", "scaletempo", "deinterlace", "aspectratiocrop",
+    "d3d11upload", "d3d11convert", "appsink",
     "audiomixer", "wasapi2sink", "id3demux",
 )
 DLL_LINE = re.compile(r"^\s*([A-Za-z0-9_.+-]+\.dll)\s*$", re.I | re.M)

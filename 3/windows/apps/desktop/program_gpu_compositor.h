@@ -52,6 +52,10 @@ public:
     bool stop();
     VideoFrameCapture captureStillFrame() const;
     bool isAvailable() const;
+    // Revisions travel with the sampled frame, including through queued presents.
+    std::uint64_t deckRevision() const;
+    std::uint64_t renderedDeckRevision() const;
+    std::uint64_t presentedDeckRevision() const;
     std::uint64_t presentedFrameCount() const;
     std::uint64_t renderedFrameCount() const;
 

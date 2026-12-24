@@ -69,6 +69,8 @@ private:
   bool localSga_ = false;
   bool remoteSga_ = false;
   bool active_ = false;
+  InputPacer pacer_;
+  bool subscriptionFailed_ = false;
   bool ready_ = false;
   bool initialStateBatch_ = false;
   bool connecting_ = false;

@@ -2,6 +2,7 @@
 #include <QObject>
 #include <QList>
 #include <QString>
+#include <chrono>
 
 class QProcess;
 class QTimer;
@@ -26,6 +27,19 @@ bool saveProgramOutputDeviceId(const QString &id);
 bool saveEditPflOutputDeviceId(const QString &id);
 bool sameAudioOutputDevice(const QString &program, const QString &pfl,
                            const QString &systemDefault);
+
+// Only advance on a successful enumeration. An empty resolved ID indicates
+// an absent endpoint, including a system default with no active device.
+class ProgramOutputRetry {
+public:
+    using Clock = std::chrono::steady_clock;
+    bool due(const QString &availableId, bool ready, bool failed,
+             Clock::time_point now = Clock::now());
+private:
+    QString endpoint_;
+    Clock::time_point next_{};
+    int attempts_ = 0;
+};
 }
 
 // Enumeration happens in a disposable child, with no device activation in the

@@ -20,7 +20,9 @@
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
 #include <QDoubleSpinBox>
+#include <QFrame>
 #include <QEvent>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -281,6 +283,157 @@ QWidget *createEditMonitorWidget(QWidget *parent, QWidget *&videoSurface) {
 }
 
 } // namespace
+
+class EditDisplayDialog final : public QDialog {
+public:
+  explicit EditDisplayDialog(EditPanel *panel) : QDialog(panel) {
+    setObjectName(QStringLiteral("editDisplayDialog"));
+    setWindowFlag(Qt::WindowContextHelpButtonHint, false);
+    auto *layout = new QVBoxLayout(this);
+    layout->setSpacing(vtrpon::scalePx(14));
+    layout->setSizeConstraint(QLayout::SetFixedSize);
+    auto *position = new QGridLayout;
+    auto *crop = new QGridLayout;
+    for (auto *grid : {position, crop}) {
+      grid->setHorizontalSpacing(vtrpon::scalePx(10));
+      grid->setVerticalSpacing(vtrpon::scalePx(10));
+    }
+    layout->addLayout(position);
+    positionLabel_ = new QLabel(this);
+    position->addWidget(positionLabel_, 0, 0);
+    auto *divider = new QFrame(this);
+    divider->setObjectName(QStringLiteral("editDisplayDivider"));
+    divider->setFixedHeight(vtrpon::scalePx(1));
+    layout->addWidget(divider);
+    cropEnabled_ = new QCheckBox(this);
+    cropEnabled_->setObjectName(QStringLiteral("editCropEnabled"));
+    layout->addWidget(cropEnabled_);
+    layout->addLayout(crop);
+    for (int i = 0; i < Count; ++i) {
+      const QString name = QString::fromLatin1(names[i]);
+      auto *spin = new QDoubleSpinBox(this);
+      spin->setObjectName(name + QStringLiteral("SpinBox"));
+      spin->setProperty("displayValue", true);
+      spin->setDecimals(i >= Top ? 1 : 2);
+      spin->setSingleStep(i >= Top ? 0.1 : 0.01);
+      if (i == Size) {
+        spin->setRange(VideoFraming::minimumZoom / 100.0, VideoFraming::maximumZoom / 100.0);
+        spin->setValue(1.0);
+      } else {
+        spin->setRange(i >= Top ? 0 : -100, 100);
+        spin->setSuffix(QStringLiteral(" %"));
+      }
+      spin->setAlignment(Qt::AlignCenter);
+      spin->setKeyboardTracking(false);
+      spin->setFixedSize(vtrpon::scaleSize(86, kCompactEditorHeight));
+      spins_[i] = spin;
+      editors_[i] = createSpinBoxEditor(spin, name, this);
+      auto *label = labels_[i] = new QLabel(this);
+      label->setBuddy(spin);
+      if (i < Size) {
+        position->addWidget(label, 0, 1 + i * 2);
+        position->addWidget(editors_[i].control, 0, 2 + i * 2);
+      } else if (i == Size) {
+        position->addWidget(label, 1, 0, 1, 2);
+        position->addWidget(editors_[i].control, 1, 2);
+      } else {
+        const int index = i - Top;
+        crop->addWidget(label, index / 2, (index % 2) * 2);
+        crop->addWidget(editors_[i].control, index / 2, (index % 2) * 2 + 1, Qt::AlignRight);
+      }
+      connect(spin, &QDoubleSpinBox::valueChanged, this, [this, panel] {
+        auto next = framing_;
+        next.xBasisPoints = qRound(spins_[X]->value() * 100);
+        next.yBasisPoints = qRound(spins_[Y]->value() * 100);
+        next.zoomPercent = qRound(spins_[Size]->value() * 100);
+        for (int j = Top; j < Count; ++j)
+          next.cropPermille[j - Top] = qRound(spins_[j]->value() * 10);
+        emit panel->videoFramingRequested(next);
+      });
+    }
+    QWidget::setTabOrder(editors_[Size].decreaseButton, cropEnabled_);
+    QWidget::setTabOrder(cropEnabled_, spins_[Top]);
+    connect(cropEnabled_, &QCheckBox::toggled, this, [this, panel](bool enabled) {
+      auto next = framing_;
+      next.cropEnabled = enabled;
+      emit panel->videoFramingRequested(next);
+    });
+    auto *actions = new QHBoxLayout;
+    reset_ = new QPushButton(this);
+    reset_->setObjectName(QStringLiteral("editDisplayReset"));
+    close_ = new QPushButton(this);
+    for (auto *button : {reset_, close_}) {
+      button->setProperty("displayButton", true);
+      button->setAutoDefault(false);
+      button->setMinimumSize(vtrpon::scaleSize(88, 26));
+    }
+    actions->addWidget(reset_);
+    actions->addStretch(1);
+    actions->addWidget(close_);
+    layout->addLayout(actions);
+    connect(close_, &QPushButton::clicked, this, &QDialog::close);
+    connect(reset_, &QPushButton::clicked, this, [this, panel] {
+      emit panel->videoFramingRequested(VideoFraming{framing_.aspectMode});
+    });
+  }
+
+  void retranslateUi() {
+    using vtrpon::uiText;
+    setWindowTitle(uiText("edit.display.dialog"));
+    positionLabel_->setText(uiText("edit.display.position"));
+    cropEnabled_->setText(uiText("edit.display.crop"));
+    reset_->setText(uiText("edit.display.reset"));
+    close_->setText(uiText("common.close"));
+    for (int i = 0; i < Count; ++i) {
+      const auto name = uiText(ids[i]);
+      labels_[i]->setText(i == X ? QStringLiteral("X") : i == Y ? QStringLiteral("Y") : name);
+      spins_[i]->setAccessibleName(name);
+      spins_[i]->setToolTip(i >= Top ? uiText("edit.display.crop_hint").arg(name) : name);
+      editors_[i].increaseButton->setAccessibleName(uiText("edit.display.increase").arg(name));
+      editors_[i].decreaseButton->setAccessibleName(uiText("edit.display.decrease").arg(name));
+    }
+  }
+
+  void setFraming(const VideoFraming &framing) {
+    framing_ = framing;
+    const QSignalBlocker blocker(cropEnabled_);
+    cropEnabled_->setChecked(framing.cropEnabled);
+    for (int i = 0; i < Count; ++i) {
+      auto *spin = spins_[i];
+      const QSignalBlocker blockSpin(spin);
+      if (i >= Top) {
+        const int edge = i - Top;
+        const int opposite = edge ^ 1; // Top/Bottom, Left/Right
+        spin->setMaximum((1000 - framing.cropPermille[opposite]) / 10.0);
+        spin->setValue(framing.cropPermille[edge] / 10.0);
+        labels_[i]->setEnabled(framing.cropEnabled);
+        editors_[i].control->setEnabled(framing.cropEnabled);
+      } else {
+        spin->setValue((i == X ? framing.xBasisPoints :
+                        i == Y ? framing.yBasisPoints : framing.zoomPercent) / 100.0);
+      }
+      editors_[i].increaseButton->setEnabled(spin->value() < spin->maximum());
+      editors_[i].decreaseButton->setEnabled(spin->value() > spin->minimum());
+    }
+  }
+
+private:
+  enum Field { X, Y, Size, Top, Bottom, Left, Right, Count };
+  static constexpr const char *names[Count]{
+      "editPositionX", "editPositionY", "editSize", "editCropTop",
+      "editCropBottom", "editCropLeft", "editCropRight"};
+  static constexpr const char *ids[Count]{
+      "edit.display.x", "edit.display.y", "edit.display.size", "edit.display.top",
+      "edit.display.bottom", "edit.display.left", "edit.display.right"};
+  VideoFraming framing_;
+  QLabel *positionLabel_;
+  QCheckBox *cropEnabled_;
+  QPushButton *reset_;
+  QPushButton *close_;
+  std::array<QLabel *, Count> labels_{};
+  std::array<QDoubleSpinBox *, Count> spins_{};
+  std::array<SpinBoxEditorWidgets, Count> editors_{};
+};
 
 EditPanel::EditPanel(UserInfoCenter *userInfoCenter, QWidget *parent,
                      ControllerOperations *operations)
@@ -601,25 +754,82 @@ EditPanel::EditPanel(UserInfoCenter *userInfoCenter, QWidget *parent,
     widget->setEnabled(false);
   }
 
-  auto *startButtonsLayout = new QHBoxLayout;
-  startButtonsLayout->setContentsMargins(0, 0, 0, 0);
-  startButtonsLayout->setSpacing(vtrpon::scalePx(kPanelSpacing));
-  startButtonsLayout->addStretch(1);
-  startButtonsLayout->addWidget(startPauseButton_);
-  startButtonsLayout->addWidget(startPlayButton_);
-  startButtonsLayout->addStretch(1);
-  auto *fadeInLayout = new QHBoxLayout;
-  fadeInLayout->setContentsMargins(0, 0, 0, 0);
-  fadeInLayout->setSpacing(vtrpon::scalePx(kPanelSpacing));
-  fadeInLayout->addStretch(1);
-  fadeInLayout->addWidget(fadeInCheckBox_);
-  fadeInLayout->addWidget(fadeInDurationControl_);
-  fadeInLayout->addStretch(1);
-  auto *startModeLayout = new QVBoxLayout;
+  zoomLabel_ = new QLabel(this);
+  auto makeZoomStep = [this](const QString &name, const QString &text) {
+    auto *button = new QToolButton(this);
+    button->setObjectName(name);
+    button->setProperty("fadeDurationStepButton", true);
+    button->setText(text);
+    button->setAutoRepeat(true);
+    button->setAutoRepeatInterval(100);
+    button->setFixedSize(vtrpon::scaleSize(24, kCompactEditorHeight));
+    return button;
+  };
+  zoomDown_ = makeZoomStep(QStringLiteral("editZoomDecreaseButton"), QStringLiteral("−"));
+  zoom_ = new QDoubleSpinBox(this);
+  zoom_->setObjectName(QStringLiteral("editZoomSpinBox"));
+  zoom_->setProperty("displayValue", true);
+  zoom_->setButtonSymbols(QAbstractSpinBox::NoButtons);
+  zoom_->setAlignment(Qt::AlignCenter);
+  zoom_->setDecimals(0);
+  zoom_->setRange(VideoFraming::minimumZoom, VideoFraming::maximumZoom);
+  zoom_->setSuffix(QStringLiteral(" %"));
+  zoom_->setValue(100);
+  zoom_->setKeyboardTracking(false);
+  zoom_->setFixedSize(vtrpon::scaleSize(60, kCompactEditorHeight));
+  zoomLabel_->setBuddy(zoom_);
+  zoomUp_ = makeZoomStep(QStringLiteral("editZoomIncreaseButton"), QStringLiteral("+"));
+  displayAdjust_ = new QPushButton(this);
+  displayAdjust_->setObjectName(QStringLiteral("editDisplayAdjustButton"));
+  displayAdjust_->setProperty("displayButton", true);
+  displayAdjust_->setFixedHeight(vtrpon::scalePx(kCompactEditorHeight));
+  displayDialog_ = new EditDisplayDialog(this);
+  displayDialog_->setFraming({});
+  aspectModeLabel_ = new QLabel(vtrpon::uiText("edit.aspect_mode"), this);
+  aspectModeLabel_->setObjectName(QStringLiteral("editAspectModeLabel"));
+  aspectModeComboBox_ = new QComboBox(this);
+  aspectModeComboBox_->setObjectName(QStringLiteral("editAspectModeComboBox"));
+  aspectModeComboBox_->setFixedHeight(vtrpon::scalePx(kCompactEditorHeight));
+  aspectModeComboBox_->setMinimumContentsLength(7);
+  aspectModeComboBox_->setSizeAdjustPolicy(
+      QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  for (const auto mode : {VideoAspectMode::Fit, VideoAspectMode::Stretch,
+                          VideoAspectMode::Fill}) {
+    aspectModeComboBox_->addItem(QString(), static_cast<int>(mode));
+  }
+  aspectModeLabel_->setBuddy(aspectModeComboBox_);
+  displayPanel_ = new HardwarePanelWidget(
+      HardwarePanelWidget::Layout::SinglePlate, this);
+  displayPanel_->setObjectName(QStringLiteral("editDisplayModule"));
+  displayPanel_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  auto *displayLayout = new QHBoxLayout(displayPanel_);
+  displayLayout->setContentsMargins(vtrpon::scalePx(10), vtrpon::scalePx(8),
+                                   vtrpon::scalePx(10), vtrpon::scalePx(8));
+  displayLayout->setSpacing(vtrpon::scalePx(4));
+  displayLayout->addStretch(1);
+  displayLayout->addWidget(zoomLabel_);
+  displayLayout->addWidget(zoomDown_);
+  displayLayout->addWidget(zoom_);
+  displayLayout->addWidget(zoomUp_);
+  displayLayout->addStretch(1);
+  displayLayout->addWidget(displayAdjust_);
+  displayLayout->addStretch(1);
+  displayLayout->addWidget(aspectModeLabel_);
+  displayLayout->addWidget(aspectModeComboBox_);
+  displayLayout->addStretch(1);
+  displayPanel_->setEnabled(false);
+
+  // Keep the EDIT and input sections within the same column height.
+  auto *startModeLayout = new QHBoxLayout;
   startModeLayout->setContentsMargins(0, 0, 0, 0);
-  startModeLayout->setSpacing(vtrpon::scalePx(4));
-  startModeLayout->addLayout(startButtonsLayout);
-  startModeLayout->addLayout(fadeInLayout);
+  startModeLayout->setSpacing(vtrpon::scalePx(kPanelSpacing));
+  startModeLayout->addStretch(1);
+  startModeLayout->addWidget(startPauseButton_);
+  startModeLayout->addWidget(startPlayButton_);
+  startModeLayout->addSpacing(vtrpon::scalePx(kPanelSpacing * 2));
+  startModeLayout->addWidget(fadeInCheckBox_);
+  startModeLayout->addWidget(fadeInDurationControl_);
+  startModeLayout->addStretch(1);
 
   auto *endButtonsLayout = new QHBoxLayout;
   endButtonsLayout->setContentsMargins(0, 0, 0, 0);
@@ -836,12 +1046,14 @@ EditPanel::EditPanel(UserInfoCenter *userInfoCenter, QWidget *parent,
   postSeekLayout->addWidget(audioStrip, 0, Qt::AlignRight | Qt::AlignTop);
   leftLayout->addSpacing(vtrpon::scalePx(kPanelSpacing));
   leftLayout->addLayout(postSeekLayout);
+  leftLayout->addSpacing(vtrpon::scalePx(5));
+  leftLayout->addWidget(displayPanel_);
 
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(vtrpon::scalePx(kPanelMargin),
                              vtrpon::scalePx(kPanelMargin),
                              vtrpon::scalePx(kPanelMargin),
-                             vtrpon::scalePx(kPanelMargin));
+                             vtrpon::scalePx(kPanelSpacing));
   layout->setSpacing(vtrpon::scalePx(kPanelSpacing));
   layout->addLayout(sectionHeader);
   layout->addWidget(leftColumn);
@@ -892,6 +1104,25 @@ EditPanel::EditPanel(UserInfoCenter *userInfoCenter, QWidget *parent,
           [this] { emit startModeRequested(PlaylistStartMode::Pause); });
   connect(startPlayButton_, &QPushButton::clicked, this,
           [this] { emit startModeRequested(PlaylistStartMode::Play); });
+  connect(aspectModeComboBox_, &QComboBox::currentIndexChanged, this, [this] {
+    if (!displayedSettings_) return;
+    auto next = displayedSettings_->framing;
+    next.aspectMode = static_cast<VideoAspectMode>(aspectModeComboBox_->currentData().toInt());
+    emit videoFramingRequested(next);
+  });
+  connect(zoomDown_, &QToolButton::clicked, zoom_, &QDoubleSpinBox::stepDown);
+  connect(zoomUp_, &QToolButton::clicked, zoom_, &QDoubleSpinBox::stepUp);
+  connect(zoom_, &QDoubleSpinBox::valueChanged, this, [this](double value) {
+    if (!displayedSettings_) return;
+    auto next = displayedSettings_->framing;
+    next.zoomPercent = qRound(value);
+    emit videoFramingRequested(next);
+  });
+  connect(displayAdjust_, &QPushButton::clicked, this, [this] {
+    displayDialog_->show();
+    displayDialog_->raise();
+    displayDialog_->activateWindow();
+  });
   connect(endStopButton_, &QPushButton::clicked, this,
           [this] { emit endModeRequested(PlaylistEndMode::Stop); });
   connect(endPauseButton_, &QPushButton::clicked, this,
@@ -1025,6 +1256,11 @@ EditPanel::EditPanel(UserInfoCenter *userInfoCenter, QWidget *parent,
   setTabOrder(repeatCountSpinBox_, repeatCountIncreaseButton_);
   setTabOrder(repeatCountIncreaseButton_, repeatCountDecreaseButton_);
   setTabOrder(repeatCountDecreaseButton_, repeatEndModeComboBox_);
+  setTabOrder(repeatEndModeComboBox_, zoomDown_);
+  setTabOrder(zoomDown_, zoom_);
+  setTabOrder(zoom_, zoomUp_);
+  setTabOrder(zoomUp_, displayAdjust_);
+  setTabOrder(displayAdjust_, aspectModeComboBox_);
 
   setAudioLevel(kMeterFloorDb, kMeterFloorDb, false);
   setInputSignalAppearance(false, false);
@@ -1197,6 +1433,19 @@ void EditPanel::retranslateUi() {
                 "edit.start_pause.tooltip");
   setButtonText(startPlayButton_, "edit.start_play.accessible",
                 "edit.start_play.tooltip");
+  displayPanel_->setAccessibleName(vtrpon::uiText("edit.display.title"));
+  zoomLabel_->setText(vtrpon::uiText("edit.display.zoom"));
+  zoom_->setAccessibleName(zoomLabel_->text());
+  zoomDown_->setAccessibleName(vtrpon::uiText("edit.display.decrease").arg(zoomLabel_->text()));
+  zoomUp_->setAccessibleName(vtrpon::uiText("edit.display.increase").arg(zoomLabel_->text()));
+  displayAdjust_->setText(vtrpon::uiText("edit.display.adjust"));
+  displayDialog_->retranslateUi();
+  aspectModeLabel_->setText(vtrpon::uiText("edit.aspect_mode"));
+  aspectModeComboBox_->setItemText(0, vtrpon::uiText("edit.aspect_mode.fit"));
+  aspectModeComboBox_->setItemText(1, vtrpon::uiText("edit.aspect_mode.stretch"));
+  aspectModeComboBox_->setItemText(2, vtrpon::uiText("edit.aspect_mode.fill"));
+  aspectModeComboBox_->setAccessibleName(vtrpon::uiText("edit.aspect_mode"));
+  aspectModeComboBox_->setToolTip(vtrpon::uiText("edit.aspect_mode.tooltip"));
   setButtonText(endStopButton_, "edit.end_stop.accessible",
                 "edit.end_stop.tooltip");
   setButtonText(endPauseButton_, "edit.end_pause.accessible",
@@ -1378,7 +1627,7 @@ void EditPanel::setEditorState(
     const std::optional<PlaylistItemSettings> &settings,
     bool editPointsEnabled, bool otherSettingsEnabled,
     const QList<PlaylistItemState> &gotoTargets,
-    const QSet<quint64> &offlineGotoTargets, bool liveSource) {
+    const QSet<quint64> &offlineGotoTargets, bool liveSource, bool aspectSupported) {
   displayedSettings_ = settings;
   gotoTargets_ = gotoTargets;
   offlineGotoTargets_ = offlineGotoTargets;
@@ -1416,6 +1665,19 @@ void EditPanel::setEditorState(
     const QSignalBlocker blocker(nominalDelaySpin_);
     nominalDelaySpin_->setValue(displayed.nominalAudioDelayFrames);
   }
+  {
+    const QSignalBlocker blocker(aspectModeComboBox_);
+    aspectModeComboBox_->setCurrentIndex(
+        aspectModeComboBox_->findData(static_cast<int>(displayed.framing.aspectMode)));
+    const QSignalBlocker blockZoom(zoom_);
+    zoom_->setValue(displayed.framing.zoomPercent);
+    zoomDown_->setEnabled(zoom_->value() > zoom_->minimum());
+    zoomUp_->setEnabled(zoom_->value() < zoom_->maximum());
+    displayDialog_->setFraming(displayed.framing);
+  }
+  const bool enableDisplay = settings && otherSettingsEnabled && !liveSource && aspectSupported;
+  displayPanel_->setEnabled(enableDisplay);
+  if (!enableDisplay) displayDialog_->hide();
   nominalEqTenthsDb_ = displayed.nominalEqTenthsDb;
   vtrpon::updateEqButton(nominalEqButton_, nominalEqTenthsDb_, "edit.eq.title");
   if (nominalEqEditor_) nominalEqEditor_->setGains(nominalEqTenthsDb_);

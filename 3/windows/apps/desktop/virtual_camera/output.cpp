@@ -5,10 +5,13 @@
 #include <mfapi.h>
 #include <mfvirtualcamera.h>
 #include <d3d11.h>
+#include <winsvc.h>
 #include <wrl.h>
 #include <QDebug>
 #include <QImage>
+#include <QtTranslation>
 #include <atomic>
+#include <condition_variable>
 #include <mutex>
 #include <thread>
 #include <system_error>
@@ -19,6 +22,17 @@ using namespace Microsoft::WRL;
 namespace vtrpon {
 namespace {
 std::atomic_bool enabled{false};
+std::mutex enableMutex;
+std::condition_variable_any enableChanged;
+unsigned enableRequest=0;
+void applyEnabled(bool value) {
+    {
+        std::lock_guard lock(enableMutex);
+        if(enabled.exchange(value)==value) return;
+        if(value) ++enableRequest; // Preserve even a quick OFF -> ON during Start.
+    }
+    enableChanged.notify_all();
+}
 std::atomic_bool returnMonitor{false};
 std::mutex sourceMutex;
 // A publisher retains the mapping (and producer lock) through its final copy.
@@ -40,7 +54,96 @@ public:
 } shared;
 std::mutex statusMutex;
 QString status;
-void report(QString message) { std::lock_guard lock(statusMutex); status=message; qInfo().noquote()<<"Virtual camera:"<<message; }
+const char *statusTextId=nullptr;
+void report(QString message, const char *textId=nullptr) {
+    {
+        std::lock_guard lock(statusMutex);
+        status=message;
+        statusTextId=textId;
+    }
+    if(textId) qInfo().noquote()<<"Virtual camera:"<<textId<<message;
+    else qInfo().noquote()<<"Virtual camera:"<<message;
+}
+
+// Query only. Never stop a shared service or disturb another camera client.
+DWORD runningFrameServer() {
+    const auto manager=OpenSCManagerW(nullptr,nullptr,SC_MANAGER_CONNECT);
+    if(!manager) return 0;
+    const auto service=OpenServiceW(manager,L"FrameServer",SERVICE_QUERY_STATUS);
+    CloseServiceHandle(manager);
+    if(!service) return 0;
+    SERVICE_STATUS_PROCESS info{};
+    DWORD needed=0;
+    const bool ok=QueryServiceStatusEx(service,SC_STATUS_PROCESS_INFO,
+        reinterpret_cast<BYTE*>(&info),sizeof(info),&needed);
+    CloseServiceHandle(service);
+    return ok && info.dwCurrentState==SERVICE_RUNNING ? info.dwProcessId : 0;
+}
+
+struct StartResult {
+    HRESULT hr=S_OK;
+    const char *step=nullptr;
+};
+#ifdef VTRPON_VCAM_TEST
+std::atomic<HRESULT> nextStartFailure{S_OK};
+#endif
+using namespace std::chrono_literals;
+struct RetrySchedule {
+    std::array<std::chrono::milliseconds,3> delays{2s,5s,15s};
+    std::chrono::milliseconds serviceCheck{5s};
+};
+
+// Each attempt owns the camera, producer lease and MF lifetime. None may be
+// retained while waiting, including the guard that gates physical input.
+template<class Attempt, class ServerPid>
+void runCamera(std::stop_token stop, UvcSelfCameraRegistration &registration,
+               Attempt attempt, ServerPid serverPid, const RetrySchedule &schedule={}) {
+    std::unique_lock lock(enableMutex);
+    unsigned retries=0;
+    while(!stop.stop_requested()) {
+        const auto request=enableRequest;
+        lock.unlock();
+        const StartResult result=attempt();
+        registration.finish();
+        if(SUCCEEDED(result.hr) || stop.stop_requested()) return;
+        const auto detail=QStringLiteral("%1 (0x%2)").arg(QString::fromLatin1(result.step))
+            .arg(quint32(result.hr),8,16,QChar('0'));
+        if(result.hr!=HRESULT_FROM_WIN32(ERROR_NO_SYSTEM_RESOURCES) && result.hr!=E_OUTOFMEMORY) {
+            report(QStringLiteral("Camera start failed: ")+detail);
+            return;
+        }
+        const DWORD failedPid=serverPid();
+        qWarning().noquote()<<"Virtual camera resource failure:"<<detail
+                            <<"FrameServer PID"<<failedPid<<"retry"<<retries;
+        lock.lock();
+        const auto changed=[&] { return !enabled.load() || enableRequest!=request; };
+        if(!changed() && retries<schedule.delays.size()) {
+            report(detail,"virtual_camera.retrying");
+            enableChanged.wait_for(lock,stop,schedule.delays[retries++],changed);
+        } else if(!changed()) {
+            report(detail,"virtual_camera.waiting");
+            // After the bounded retries, a new running service is evidence
+            // that the exhausted process is gone. Do not probe the camera.
+            while(failedPid && !stop.stop_requested() && !changed()) {
+                enableChanged.wait_for(lock,stop,schedule.serviceCheck,changed);
+                if(stop.stop_requested() || changed()) break;
+                lock.unlock();
+                const auto current=serverPid();
+                lock.lock();
+                if(current && current!=failedPid) break;
+            }
+            if(!failedPid) enableChanged.wait(lock,stop,changed);
+        }
+        if(!enabled.load() && !stop.stop_requested()) {
+            report(detail,"virtual_camera.retry_on_enable");
+            enableChanged.wait(lock,stop,[] { return enabled.load(); });
+        }
+        if(stop.stop_requested()) return;
+        if(enableRequest!=request) retries=0;
+        registration.beginRetry();
+    }
+    registration.finish();
+}
 }
 bool virtualCameraEnabled() { return enabled.load(); }
 bool virtualCameraReturnMonitor() { return returnMonitor.load(); }
@@ -85,11 +188,11 @@ bool setVirtualCameraEnabled(bool value) {
         return false;
     }
     // Control thread applies state changes; producer also checks enabled before publishing.
-    enabled.store(value);
+    applyEnabled(value);
     return true;
 }
 void reloadVirtualCameraEnabled() {
-    enabled.store(makeControllerSettings().value(QStringLiteral("virtualCamera/enabled"),false).toBool());
+    applyEnabled(makeControllerSettings().value(QStringLiteral("virtualCamera/enabled"),false).toBool());
     // Reload also invalidates pending frames when importing saved settings.
     const bool value = makeControllerSettings().value("virtualCamera/returnMonitor", false).toBool();
     std::lock_guard lock(sourceMutex);
@@ -101,45 +204,51 @@ void reloadVirtualCameraEnabled() {
         }
     }
 }
-QString virtualCameraStatus() { std::lock_guard lock(statusMutex); return status; }
+QString virtualCameraStatus() {
+    std::lock_guard lock(statusMutex);
+    if(!statusTextId) return status;
+    const auto message=qtTrId(statusTextId);
+    return message.contains(QStringLiteral("%1")) ? message.arg(status) : status;
+}
 class VirtualCameraRuntime::Impl {
 public:
     Impl() {
         reloadVirtualCameraEnabled();
         try {
-            thread=std::jthread([this](std::stop_token stop) { run(stop); });
+            thread=std::jthread([this](std::stop_token stop) {
+                runCamera(stop,registration,[&] { return run(stop); },runningFrameServer);
+            });
         } catch (const std::system_error &error) {
+            registration.finish();
             report(QStringLiteral("Virtual camera worker could not start: %1")
                        .arg(QString::fromLocal8Bit(error.what())));
         }
     }
-    void run(std::stop_token stop) {
-        struct FinishRegistration {
-            UvcSelfCameraRegistration &value;
-            ~FinishRegistration() { value.finish(); }
-        } finishRegistration{registration};
+    StartResult run(std::stop_token stop) {
         const HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
-        if(FAILED(com)) { report(QStringLiteral("COM initialization failed: %1").arg(quint32(com),8,16,QChar('0'))); return; }
+        if(FAILED(com)) return {com,"CoInitializeEx"};
         const HRESULT mf=MFStartup(MF_VERSION);
+        StartResult result{mf,"MFStartup"};
         if(SUCCEEDED(mf)) {
-            start(stop);
+            result=start(stop);
             MFShutdown();
-        } else report(QStringLiteral("Media Foundation initialization failed."));
+        }
         CoUninitialize();
+        return result;
     }
-    void start(std::stop_token stop) {
+    StartResult start(std::stop_token stop) {
         // Probe installation before creating any camera device. Installation is explicit.
         HKEY key=nullptr;
         const auto reg=std::wstring(L"Software\\Classes\\CLSID\\")+vcam::clsidText+L"\\InprocServer32";
         if(RegOpenKeyExW(HKEY_LOCAL_MACHINE,reg.c_str(),0,KEY_READ,&key)!=ERROR_SUCCESS) {
-            report(QStringLiteral("Camera DLL is not installed. Register the virtual camera or reinstall VTR-PON, then restart it.")); return;
+            report(QStringLiteral("Camera DLL is not installed. Register the virtual camera or reinstall VTR-PON, then restart it.")); return {};
         }
         RegCloseKey(key);
         // A byte-range lock elects one producer across sessions. Mapped views are
         // independent of byte-range locks; the reader never accesses frame data via ReadFile.
         auto mapping=std::make_shared<vcam::Mapping>();
         if(!mapping->open() || !mapping->lockProducer()) {
-            report(QStringLiteral("Shared memory is unavailable or another VTR-PON owns the camera.")); return;
+            report(QStringLiteral("Shared memory is unavailable or another VTR-PON owns the camera.")); return {};
         }
         auto* s=mapping->data;
         InterlockedExchange(&s->live,0);
@@ -151,10 +260,18 @@ public:
         HMODULE library=LoadLibraryW(L"mfsensorgroup.dll");
         auto create=library?reinterpret_cast<decltype(&MFCreateVirtualCamera)>(GetProcAddress(library,"MFCreateVirtualCamera")):nullptr;
         ComPtr<IMFVirtualCamera> camera;
+        const char *step="MFCreateVirtualCamera";
         HRESULT hr=create?create(MFVirtualCameraType_SoftwareCameraSource,MFVirtualCameraLifetime_Session,
             MFVirtualCameraAccess_CurrentUser,L"VTR-PON",vcam::clsidText,nullptr,0,&camera):E_NOTIMPL;
-        if(SUCCEEDED(hr)) hr=camera->Start(nullptr);
         if(SUCCEEDED(hr)) {
+            step="IMFVirtualCamera::Start";
+#ifdef VTRPON_VCAM_TEST
+            hr=nextStartFailure.exchange(S_OK);
+#endif
+            if(SUCCEEDED(hr)) hr=camera->Start(nullptr);
+        }
+        if(SUCCEEDED(hr)) {
+            step="GetAllocatedString";
             wchar_t* symbolicLink=nullptr;
             UINT32 length=0;
             hr=camera->GetAllocatedString(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,&symbolicLink,&length);
@@ -164,9 +281,10 @@ public:
             } else if(SUCCEEDED(hr)) hr=E_UNEXPECTED;
             CoTaskMemFree(symbolicLink);
         }
-        if(SUCCEEDED(hr)) {
+        if(SUCCEEDED(hr) && !stop.stop_requested()) {
             shared.store(mapping);
-            report(QStringLiteral("Virtual camera available: 1920 x 1080 / 30 fps / NV12"));
+            // Windows registration can succeed even if a reader later fails.
+            report(QStringLiteral("1920 x 1080 / 30 fps / NV12"),"virtual_camera.registered");
             bool wasLive=false;
             while(!stop.stop_requested()) {
                 const bool live=enabled.load();
@@ -182,10 +300,11 @@ public:
             }
             shared.store(nullptr);
             InterlockedExchange(&s->live,0);
-        } else report(QStringLiteral("Camera start failed: 0x%1").arg(quint32(hr),8,16,QChar('0')));
+        }
         if(camera) camera->Shutdown();
         camera.Reset();
         if(library) FreeLibrary(library);
+        return {hr,step};
     }
     // Constructed before the worker starts. All early exits resolve the guard;
     // an unidentified camera is shut down rather than left available as input.

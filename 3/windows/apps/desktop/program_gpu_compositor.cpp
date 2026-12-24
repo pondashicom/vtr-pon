@@ -562,7 +562,7 @@ public:
     }
 
     PublishResult publish(ID3D11RenderTargetView *renderTarget,
-                          const std::array<GstClockTime, 2> &basePts)
+                          const std::array<GstClockTime, 2> &basePts, std::uint64_t revision)
     {
         if (!producerReady_ || !renderTarget
             || fatal_.load(std::memory_order_relaxed)) {
@@ -634,6 +634,7 @@ public:
                 const std::uint64_t serial = nextSerial_.fetch_add(
                     1, std::memory_order_relaxed) + 1;
                 slot.basePts = basePts;
+                slot.deckRevision = revision;
                 slot.serial.store(serial, std::memory_order_release);
                 const HRESULT released = slot.producerMutex->ReleaseSync(1);
                 if (released != S_OK) {
@@ -648,6 +649,7 @@ public:
         return PublishResult::Busy;
     }
 
+    std::uint64_t presentedRevision() const { return presentedRevision_.load(std::memory_order_acquire); }
     std::uint64_t presentCount() const
     {
         return presentCount_.load(std::memory_order_relaxed);
@@ -677,6 +679,7 @@ private:
         HANDLE sharedHandle = nullptr;
         std::atomic_uint64_t serial = 0;
         // Protected by the slot's keyed mutex, like its texture contents.
+        std::uint64_t deckRevision = 0;
         std::array<GstClockTime, 2> basePts{GST_CLOCK_TIME_NONE, GST_CLOCK_TIME_NONE};
     };
 
@@ -1015,6 +1018,7 @@ private:
                 latestTexture_.Get(), consumerTextures_[newestIndex].Get());
             presenterContext_->Flush();
             latestBasePts_ = slots_[newestIndex].basePts;
+            latestDeckRevision_ = slots_[newestIndex].deckRevision;
         }
         if (!releaseAcquired()) {
             fatal_.store(true, std::memory_order_relaxed);
@@ -1052,6 +1056,10 @@ private:
         if (FAILED(result)) {
             return failHr("Product Fullscreen Present(0)", result);
         }
+        // Flip-model Present can succeed even on a hidden window.
+        if (latestDeckRevision_ > presentedRevision_.load(std::memory_order_relaxed)
+            && IsWindowVisible(targetWindow_) && !IsIconic(GetAncestor(targetWindow_, GA_ROOT)))
+            presentedRevision_.store(latestDeckRevision_, std::memory_order_release);
         presentCount_.fetch_add(1, std::memory_order_relaxed);
         if (latestBasePts_ != presentedBasePts_) {
             if (latestBasePts_[0] != GST_CLOCK_TIME_NONE
@@ -1138,6 +1146,8 @@ private:
     ComPtr<IDXGISwapChain1> swapChain_;
     HANDLE frameLatencyWaitable_ = nullptr;
     std::uint64_t lastConsumedSerial_ = 0;
+    std::uint64_t latestDeckRevision_ = 0;
+    std::atomic_uint64_t presentedRevision_ = 0;
     std::atomic_uint64_t presentCount_ = 0;
     std::atomic_uint64_t consumedCount_ = 0;
     std::atomic_uint64_t baseFrameCount_ = 0;
@@ -1610,6 +1620,7 @@ class ProgramGpuCompositor::Impl final
 {
 public:
     struct DeckLayerState {
+        std::uint64_t revision = 0;
         int upperDeck = -1;
         int lowerDeck = -1;
         float upperOpacity = 0.0F;
@@ -1849,6 +1860,7 @@ public:
         state.lowerOpacity = std::clamp(lowerOpacity, 0.0F, 1.0F);
         {
             std::scoped_lock lock(deckLayerMutex_);
+            state.revision = deckLayerState_.revision + 1;
             deckLayerState_ = state;
         }
         return true;
@@ -1980,6 +1992,12 @@ public:
         return shutdownConfirmed_;
     }
 
+    std::uint64_t deckRevision() const {
+        std::scoped_lock lock(deckLayerMutex_);
+        return deckLayerState_.revision;
+    }
+    std::uint64_t presentedDeckRevision() const { return presenter_.presentedRevision(); }
+    std::uint64_t renderedDeckRevision() const { return renderedRevision_.load(std::memory_order_acquire); }
     std::uint64_t presentedFrameCount() const { return presenter_.presentCount(); }
     std::uint64_t renderedFrameCount() const { return renderCount_.load(std::memory_order_relaxed); }
 
@@ -2215,6 +2233,8 @@ private:
             return FALSE;
         }
         std::array<GstClockTime, 2> basePts{GST_CLOCK_TIME_NONE, GST_CLOCK_TIME_NONE};
+        const auto revision = upperSample ? layerState.revision : 0;
+        if (revision) self->renderedRevision_.store(revision, std::memory_order_release);
         if (upperSample) {
             basePts[layerState.upperDeck] = GST_BUFFER_PTS(gst_sample_get_buffer(upperSample));
         }
@@ -2232,7 +2252,7 @@ private:
         }
         self->renderCount_.fetch_add(1, std::memory_order_relaxed);
         if (self->presenter_.publish(
-                static_cast<ID3D11RenderTargetView *>(renderTarget), basePts)
+                static_cast<ID3D11RenderTargetView *>(renderTarget), basePts, revision)
             == DxgiPresenter::PublishResult::Fatal) {
             self->drawFailed_.store(true, std::memory_order_relaxed);
             return FALSE;
@@ -2483,6 +2503,7 @@ private:
     gulong monitorCadenceProbeId_ = 0;
     gulong drawHandlerId_ = 0;
     MonitorCadenceLimiter monitorCadence_;
+    std::atomic_uint64_t renderedRevision_ = 0;
     std::atomic_uint64_t renderCount_ = 0;
     std::array<std::uint64_t, 6> cadenceCounts_{};
     std::chrono::steady_clock::time_point cadenceAt_ = std::chrono::steady_clock::now();
@@ -2634,6 +2655,9 @@ bool ProgramGpuCompositor::isAvailable() const
     return impl_->isAvailable();
 }
 
+std::uint64_t ProgramGpuCompositor::deckRevision() const { return impl_->deckRevision(); }
+std::uint64_t ProgramGpuCompositor::renderedDeckRevision() const { return impl_->renderedDeckRevision(); }
+std::uint64_t ProgramGpuCompositor::presentedDeckRevision() const { return impl_->presentedDeckRevision(); }
 std::uint64_t ProgramGpuCompositor::presentedFrameCount() const
 {
     return impl_->presentedFrameCount();

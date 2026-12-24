@@ -117,7 +117,7 @@ signals:
   void importSettingsRequested();
   void showBgmPlayerControlsChanged(bool visible);
   void audioThumbnailPreferenceChanged(bool preferAudioAlbumArt);
-  void programOutputDeviceChanged(const QString &id);
+  void programOutputDeviceChanged(const QString &id, bool retry);
   void editPflOutputDeviceChanged(const QString &id);
   void switcherControlSettingsChanged(
       const vtrpon::SwitcherControlSettings &settings);
@@ -155,6 +155,10 @@ private:
   void saveOnAirSettings();
   void saveAudioSettings();
   void saveSwitcherControlSettings();
+  bool persistSwitcherSettings(const vtrpon::SwitcherControlSettings &settings);
+  vtrpon::AtemConnection atemConnectionDraft() const;
+  void updateAtemConnectionControls();
+  void connectAtem();
   void updateRolandModelControls(const vtrpon::SwitcherControlSettings &settings);
   void refreshRolandModelText();
   void updateSwitcherConnectionState(bool ready, const QString &detail);
@@ -251,6 +255,9 @@ private:
   QLabel *atemExclusiveLabel_ = nullptr;
   QLabel *atemStatusLabel_ = nullptr;
   QCheckBox *rolandV8HdEnabledCheckBox_ = nullptr;
+  void editInputTiming(bool atem);
+  QPushButton *rolandInputTimingButton_ = nullptr;
+  QPushButton *atemInputTimingButton_ = nullptr;
   vtrpon::SwitcherControlSettings rolandModelSettings_;
   QLabel *rolandModelLabel_ = nullptr;
   QComboBox *rolandModelComboBox_ = nullptr;
@@ -281,6 +288,13 @@ private:
   QCheckBox *rolandFtbFollowsProgramCheckBox_ = nullptr;
   QLabel *rolandConnectionLabel_ = nullptr;
   QCheckBox *atemEnabledCheckBox_ = nullptr;
+  QLabel *atemModeLabel_ = nullptr;
+  QComboBox *atemModeCombo_ = nullptr;
+  QLabel *atemIpLabel_ = nullptr;
+  QLineEdit *atemIpEdit_ = nullptr;
+  QPushButton *atemConnectButton_ = nullptr;
+  QLabel *atemDraftLabel_ = nullptr;
+  QLabel *atemDetailLabel_ = nullptr;
   QLabel *atemSourceLabel_ = nullptr;
   QSpinBox *atemSourceSpinBox_ = nullptr;
   QCheckBox *atemTakeProgramWhenOnAirCheckBox_ = nullptr;

@@ -481,6 +481,26 @@
         <source>Could not save the output resolution.</source>
         <translation>Could not save the output resolution.</translation>
     </message>
+    <message id="settings.video_output.scaling">
+        <source>Fullscreen aspect ratio</source>
+        <translation>Fullscreen aspect ratio</translation>
+    </message>
+    <message id="settings.video_output.scaling_stretch">
+        <source>Stretch to the display</source>
+        <translation>Stretch to the display</translation>
+    </message>
+    <message id="settings.video_output.scaling_fit">
+        <source>Keep 16:9 (black bars)</source>
+        <translation>Keep 16:9 (black bars)</translation>
+    </message>
+    <message id="settings.video_output.scaling_note">
+        <source>Applies immediately to the fullscreen ON AIR output when the display is not 16:9. Keep 16:9 adds black bars at the top and bottom or left and right. ON AIR monitor, virtual camera, NDI, DeckLink and return monitor outputs are not affected.</source>
+        <translation>Applies immediately to the fullscreen ON AIR output when the display is not 16:9. Keep 16:9 adds black bars at the top and bottom or left and right. ON AIR monitor, virtual camera, NDI, DeckLink and return monitor outputs are not affected.</translation>
+    </message>
+    <message id="settings.video_output.scaling_save_failed">
+        <source>Could not save the fullscreen aspect ratio.</source>
+        <translation>Could not save the fullscreen aspect ratio.</translation>
+    </message>
     <message id="virtual_camera.title">
         <source>Virtual Camera</source>
         <translation>Virtual Camera</translation>
@@ -493,6 +513,22 @@
     <message id="virtual_camera.save_failed">
         <source>Could not save the virtual camera setting. Check settings file write permissions.</source>
         <translation>Could not save the virtual camera setting. Check settings file write permissions.</translation>
+    </message>
+    <message id="virtual_camera.registered">
+        <source>Virtual camera registered with Windows. %1</source>
+        <translation>Virtual camera registered with Windows. %1</translation>
+    </message>
+    <message id="virtual_camera.retrying">
+        <source>Windows has insufficient camera resources. Retrying automatically. %1</source>
+        <translation>Windows has insufficient camera resources. Retrying automatically. %1</translation>
+    </message>
+    <message id="virtual_camera.waiting">
+        <source>Virtual camera output could not start because Windows has insufficient resources. After resources become available, turn output off and on to retry. %1</source>
+        <translation>Virtual camera output could not start because Windows has insufficient resources. After resources become available, turn output off and on to retry. %1</translation>
+    </message>
+    <message id="virtual_camera.retry_on_enable">
+        <source>Windows has insufficient camera resources. Turn output on to retry. %1</source>
+        <translation>Windows has insufficient camera resources. Turn output on to retry. %1</translation>
     </message>
     <message id="audio.delay.nominal">
         <source>Nominal audio delay</source>
@@ -1988,9 +2024,23 @@
     </message>
     <message id="settings.switcher.atem.enable.description">
         <location filename="../language_text.cpp" line="406"/>
-        <source>Uses the separately installed ATEM add-on and connects to an ATEM switcher over USB.</source>
-        <translation>Uses the separately installed ATEM add-on and connects to an ATEM switcher over USB.</translation>
+        <source>Connect to the ATEM over USB or by IP using the ATEM add-on.</source>
+        <translation>Connect to the ATEM over USB or by IP using the ATEM add-on.</translation>
     </message>
+    <message id="settings.switcher.atem.mode"><source>Connection method</source><translation>Connection method</translation></message>
+    <message id="settings.switcher.atem.ip"><source>ATEM IPv4 address</source><translation>ATEM IPv4 address</translation></message>
+    <message id="settings.switcher.atem.enable_connect"><source>Enable and connect</source><translation>Enable and connect</translation></message>
+    <message id="settings.switcher.atem.apply"><source>Apply and connect</source><translation>Apply and connect</translation></message>
+    <message id="settings.switcher.atem.reconnect"><source>Reconnect</source><translation>Reconnect</translation></message>
+    <message id="settings.switcher.atem.pending"><source>Connection changes have not been applied.</source><translation>Connection changes have not been applied.</translation></message>
+    <message id="settings.switcher.atem.connecting"><source>Connecting…</source><translation>Connecting…</translation></message>
+    <message id="settings.switcher.atem.target"><source>ATEM IP %1</source><translation>ATEM IP %1</translation></message>
+    <message id="settings.switcher.atem.invalid_ip"><source>Enter a valid ATEM IPv4 address.</source><translation>Enter a valid ATEM IPv4 address.</translation></message>
+    <message id="settings.switcher.atem.update_addon"><source>Update the ATEM add-on to use IP connections. USB is still available.</source><translation>Update the ATEM add-on to use IP connections. USB is still available.</translation></message>
+    <message id="settings.switcher.atem.wrong_ip"><source>The ATEM reported a different IP address (%1). Disconnected without enabling control.</source><translation>The ATEM reported a different IP address (%1). Disconnected without enabling control.</translation></message>
+    <message id="settings.switcher.atem.unverified_ip"><source>Could not verify the ATEM IP address. Disconnected. Check the network and ATEM Setup.</source><translation>Could not verify the ATEM IP address. Disconnected. Check the network and ATEM Setup.</translation></message>
+    <message id="settings.switcher.atem.ip_failed"><source>Could not connect to the specified ATEM.</source><translation>Could not connect to the specified ATEM.</translation></message>
+    <message id="settings.switcher.atem.save_hint"><source>Connecting saves the connection method and address. Other settings are saved automatically.</source><translation>Connecting saves the connection method and address. Other settings are saved automatically.</translation></message>
     <message id="settings.switcher.atem.source">
         <location filename="../language_text.cpp" line="408"/>
         <source>ATEM input number</source>
@@ -2453,6 +2503,98 @@ Double-click to reset to 0 dB</translation>
         <location filename="../language_text.cpp" line="587"/>
         <source>Play from the In point when the item goes ON AIR</source>
         <translation>Play from the In point when the item goes ON AIR</translation>
+    </message>
+    <message id="edit.display.title">
+        <source>Display</source>
+        <translation>Display</translation>
+    </message>
+    <message id="edit.display.zoom">
+        <source>Zoom</source>
+        <translation>Zoom</translation>
+    </message>
+    <message id="edit.display.decrease">
+        <source>Decrease %1</source>
+        <translation>Decrease %1</translation>
+    </message>
+    <message id="edit.display.increase">
+        <source>Increase %1</source>
+        <translation>Increase %1</translation>
+    </message>
+    <message id="edit.display.adjust">
+        <source>Position and Crop…</source>
+        <translation>Position and Crop…</translation>
+    </message>
+    <message id="edit.display.dialog">
+        <source>Position, Size and Crop</source>
+        <translation>Position, Size and Crop</translation>
+    </message>
+    <message id="edit.display.position">
+        <source>Position</source>
+        <translation>Position</translation>
+    </message>
+    <message id="edit.display.x">
+        <source>X position (% of output width, positive to the right)</source>
+        <translation>X position (% of output width, positive to the right)</translation>
+    </message>
+    <message id="edit.display.y">
+        <source>Y position (% of output height, positive down)</source>
+        <translation>Y position (% of output height, positive down)</translation>
+    </message>
+    <message id="edit.display.size">
+        <source>Size</source>
+        <translation>Size</translation>
+    </message>
+    <message id="edit.display.crop">
+        <source>Crop</source>
+        <translation>Crop</translation>
+    </message>
+    <message id="edit.display.top">
+        <source>Top</source>
+        <translation>Top</translation>
+    </message>
+    <message id="edit.display.bottom">
+        <source>Bottom</source>
+        <translation>Bottom</translation>
+    </message>
+    <message id="edit.display.left">
+        <source>Left</source>
+        <translation>Left</translation>
+    </message>
+    <message id="edit.display.right">
+        <source>Right</source>
+        <translation>Right</translation>
+    </message>
+    <message id="edit.display.crop_hint">
+        <source>Hide %1 as a percentage of the original picture. Turn Crop off to keep the values without masking the picture.</source>
+        <translation>Hide %1 as a percentage of the original picture. Turn Crop off to keep the values without masking the picture.</translation>
+    </message>
+    <message id="edit.display.reset">
+        <source>Reset</source>
+        <translation>Reset</translation>
+    </message>
+    <message id="edit.display.failed">
+        <source>Could not apply the display settings in EDIT.</source>
+        <translation>Could not apply the display settings in EDIT.</translation>
+    </message>
+    <message id="edit.aspect_mode">
+        <source>Aspect</source>
+        <translation>Aspect</translation>
+    </message>
+    <message id="edit.aspect_mode.fit">
+        <source>Fit</source>
+        <translation>Fit</translation>
+    </message>
+    <message id="edit.aspect_mode.stretch">
+        <source>Stretch</source>
+        <translation>Stretch</translation>
+    </message>
+    <message id="edit.aspect_mode.fill">
+        <source>Fill</source>
+        <translation>Fill</translation>
+    </message>
+    <message id="edit.aspect_mode.tooltip">
+        <source>How the picture fills the 16:9 ON AIR output. Fit keeps the aspect ratio with bars, Stretch fills the output and distorts the picture, Fill keeps the aspect ratio and crops the edges. Applies to video and still image files from the next standby.</source>
+        <translation>How the picture fills the 16:9 ON AIR output. Fit keeps the aspect ratio with bars, Stretch fills the output and distorts the picture, Fill keeps the aspect ratio and crops the edges. Applies to video and still image files from the next standby.</translation>
     </message>
     <message id="edit.end_stop.tooltip">
         <location filename="../language_text.cpp" line="589"/>
@@ -5096,6 +5238,18 @@ Attach this JSON file when reporting the results to the author.</translation></m
     <message id="switcher.check.retry"><source>Reconnect</source><translation>Reconnect</translation></message>
     <message id="settings.category.atem"><source>ATEM Integration</source><translation>ATEM Integration</translation></message>
     <message id="settings.category.roland"><source>Roland Integration</source><translation>Roland Integration</translation></message>
+    <message id="settings.sync.title"><source>Input timing</source><translation>Input timing</translation></message>
+    <message id="settings.sync.mode"><source>Input detection</source><translation>Input detection</translation></message>
+    <message id="settings.sync.legacy"><source>Standard polling (250 ms)</source><translation>Standard polling (250 ms)</translation></message>
+    <message id="settings.sync.adaptive"><source>Automatic (notifications or adaptive polling)</source><translation>Automatic (notifications or adaptive polling)</translation></message>
+    <message id="settings.sync.subscribe"><source>Enable automatic transmission on the switcher (LAN)</source><translation>Enable automatic transmission on the switcher (LAN)</translation></message>
+    <message id="settings.sync.warning"><source>Automatic transmission changes the switcher settings. Disabling it here does not restore those settings.</source><translation>Automatic transmission changes the switcher settings. Disabling it here does not restore those settings.</translation></message>
+    <message id="settings.sync.standby"><source>When leaving this input, go OFF AIR and show the next first frame silently</source><translation>When leaving this input, go OFF AIR and show the next first frame silently</translation></message>
+    <message id="settings.sync.wait"><source>Wait for video output before requesting an input change</source><translation>Wait for video output before requesting an input change</translation></message>
+    <message id="settings.sync.hint"><source>Enable the corresponding link direction on the previous screen. If display output is unconfirmed for 1.5 s, the switch request is cancelled.</source><translation>Enable the corresponding link direction on the previous screen. If display output is unconfirmed for 1.5 s, the switch request is cancelled.</translation></message>
+    <message id="settings.sync.rate"><source>Output frame rate (fps)</source><translation>Output frame rate (fps)</translation></message>
+    <message id="settings.sync.start"><source>Input detected → ON AIR (frames)</source><translation>Input detected → ON AIR (frames)</translation></message>
+    <message id="settings.sync.switch"><source>Delay before switch request (frames)</source><translation>Delay before switch request (frames)</translation></message>
     <message id="settings.switcher.atem.description"><source>Connect VTR-PON to a Blackmagic ATEM switcher. Only one switcher integration can be enabled at a time.</source><translation>Connect VTR-PON to a Blackmagic ATEM switcher. Only one switcher integration can be enabled at a time.</translation></message>
     <message id="settings.switcher.roland.description"><source>Connect VTR-PON to a Roland switcher. Select your model and configure its connection. Only one switcher integration can be enabled at a time.</source><translation>Connect VTR-PON to a Roland switcher. Select your model and configure its connection. Only one switcher integration can be enabled at a time.</translation></message>
     <message id="switcher.check.email"><source>Create report email</source><translation>Create report email</translation></message>

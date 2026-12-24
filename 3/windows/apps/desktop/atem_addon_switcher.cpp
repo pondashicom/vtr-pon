@@ -1,6 +1,6 @@
 #include "atem_addon_switcher.h"
 
-#include "switcher_addon_api.h"
+#include "language_text.h"
 
 #include <QCoreApplication>
 #include <QByteArray>
@@ -27,12 +27,14 @@ QString messageFromBuffer(const std::array<char, kMessageCapacity> &buffer,
 namespace vtrpon {
 
 AtemAddonSwitcher::AtemAddonSwitcher(bool receiveProgramInputChanges,
+                                     const AtemConnection &connection,
                                      QObject *parent)
     : SwitcherDevice(parent),
-      receiveProgramInputChanges_(receiveProgramInputChanges) {
+      receiveProgramInputChanges_(receiveProgramInputChanges),
+      connection_(connection) {
   pollTimer_.setInterval(250);
   connect(&pollTimer_, &QTimer::timeout, this,
-          &AtemAddonSwitcher::pollProgramInput);
+          [this] { pollProgramInput(); });
 }
 
 AtemAddonSwitcher::~AtemAddonSwitcher() { close(); }
@@ -96,12 +98,24 @@ bool AtemAddonSwitcher::loadAddon(QString *errorDetail) {
 
 bool AtemAddonSwitcher::open(QString *errorDetail) {
   close();
+  if (!connection_.valid()) {
+    if (errorDetail) *errorDetail = uiText("settings.switcher.atem.invalid_ip");
+    return false;
+  }
   if (!addonInstalled()) {
     if (errorDetail) *errorDetail = QStringLiteral("ATEM add-on is not installed.");
     return false;
   }
   if (!loadAddon(errorDetail)) {
     return false;
+  }
+  if (connection_.lan()) {
+    getIp_ = reinterpret_cast<VtrPonGetIpFn>(library_.resolve("vtrpon_switcher_get_ip_v1"));
+    if (!getIp_) {
+      if (errorDetail) *errorDetail = uiText("settings.switcher.atem.update_addon");
+      close();
+      return false;
+    }
   }
 
   instance_ = api_->create();
@@ -114,11 +128,13 @@ bool AtemAddonSwitcher::open(QString *errorDetail) {
   }
 
   std::array<char, kMessageCapacity> error{};
-  if (!api_->open(instance_, "", error.data(),
+  const auto address = connection_.lan() ? connection_.ipAddress.toUtf8() : QByteArray{};
+  if (!api_->open(instance_, address.constData(), error.data(),
                   static_cast<uint32_t>(error.size()))) {
     if (errorDetail) {
-      *errorDetail = messageFromBuffer(
-          error, QStringLiteral("ATEM USB connection failed."));
+      *errorDetail = messageFromBuffer(error, connection_.lan()
+          ? uiText("settings.switcher.atem.ip_failed")
+          : QStringLiteral("ATEM USB connection failed."));
     }
     close();
     return false;
@@ -133,26 +149,61 @@ bool AtemAddonSwitcher::open(QString *errorDetail) {
     productName_ = QString::fromUtf8(productName.data()).trimmed();
   }
 
-  pollProgramInput();
-  if (instance_) {
-    pollTimer_.start();
+  if (inputSync() && receiveProgramInputChanges_) {
+    const auto watch = reinterpret_cast<VtrPonWatchInputFn>(
+        library_.resolve("vtrpon_switcher_watch_input_v1"));
+    if (watch) {
+      listening_ = watch(instance_, [](void *context) {
+        auto *self = static_cast<AtemAddonSwitcher *>(context);
+        const quint64 epoch = self->connectionEpoch_.load();
+        QMetaObject::invokeMethod(self, [self, epoch] {
+          if (epoch == self->connectionEpoch_.load() && self->listening_)
+            self->pollProgramInput();
+        }, Qt::QueuedConnection);
+      }, this) != 0;
+    }
+    emit diagnosticEvent("SYNC", listening_ ? "ATEM SDK input event + watchdog" : "ATEM polling fallback");
   }
+  pollTimer_.setInterval(listening_ ? 500 : 250);
+  if (!pollProgramInput(errorDetail)) return false;
+  pollTimer_.start();
   return true;
 }
 
 void AtemAddonSwitcher::close() {
+  listening_ = false;
+  requestedInput_ = -1;
   pollTimer_.stop();
   if (api_ && instance_) {
     api_->close(instance_);
     api_->destroy(instance_);
   }
+  ++connectionEpoch_;
   instance_ = nullptr;
   api_ = nullptr;
+  getIp_ = nullptr;
   lastProgramInputNumber_ = -1;
   productName_.clear();
   if (library_.isLoaded()) {
     library_.unload();
   }
+}
+
+bool AtemAddonSwitcher::verifyAddress(QString *errorDetail) {
+  if (!connection_.lan()) return true;
+  // ConnectTo may have fallen back to a different USB device. Recheck before
+  // reads as well as writes: the add-on's input poll can finish a pending FTB.
+  std::array<char, 64> ip{};
+  const bool known = getIp_ && getIp_(instance_, ip.data(), static_cast<uint32_t>(ip.size()));
+  ip.back() = '\0';
+  const QString actual = QString::fromUtf8(ip.data());
+  if (known && actual == connection_.ipAddress) return true;
+  const QString detail = known && !actual.isEmpty()
+      ? uiText("settings.switcher.atem.wrong_ip").arg(actual)
+      : uiText("settings.switcher.atem.unverified_ip");
+  if (errorDetail) *errorDetail = detail;
+  failConnection(detail);
+  return false;
 }
 
 bool AtemAddonSwitcher::setProgramInput(int sourceNumber,
@@ -163,14 +214,18 @@ bool AtemAddonSwitcher::setProgramInput(int sourceNumber,
     }
     return false;
   }
+  if (!verifyAddress(errorDetail)) return false;
   std::array<char, kMessageCapacity> error{};
   if (!api_->setProgramInput(instance_, sourceNumber, error.data(),
                              static_cast<uint32_t>(error.size()))) {
-    if (errorDetail) {
-      *errorDetail = messageFromBuffer(
-          error, QStringLiteral("ATEM Program input change failed."));
-    }
+    const auto detail = messageFromBuffer(error, QStringLiteral("ATEM Program input change failed."));
+    if (errorDetail) *errorDetail = detail;
+    if (connection_.lan()) failConnection(detail);
     return false;
+  }
+  if (receiveProgramInputChanges_) {
+    requestedInput_ = lastProgramInputNumber_ == sourceNumber ? -1 : sourceNumber;
+    requestDeadline_.setRemainingTime(1000);
   }
   return true;
 }
@@ -182,44 +237,57 @@ bool AtemAddonSwitcher::setFadeToBlack(bool enabled, QString *errorDetail) {
     }
     return false;
   }
+  if (!verifyAddress(errorDetail)) return false;
   std::array<char, kMessageCapacity> error{};
   if (!api_->setFadeToBlack(instance_, enabled ? 1 : 0, error.data(),
                             static_cast<uint32_t>(error.size()))) {
-    if (errorDetail) {
-      *errorDetail = messageFromBuffer(
-          error, QStringLiteral("ATEM Fade To Black change failed."));
-    }
+    const auto detail = messageFromBuffer(error, QStringLiteral("ATEM Fade To Black change failed."));
+    if (errorDetail) *errorDetail = detail;
+    if (connection_.lan()) failConnection(detail);
     return false;
   }
   return true;
 }
 
 QString AtemAddonSwitcher::connectionDetail() const {
-  return productName_.isEmpty() ? QStringLiteral("Ready")
-                                : QStringLiteral("Ready: %1").arg(productName_);
+  return productName_;
 }
 
-void AtemAddonSwitcher::pollProgramInput() {
+bool AtemAddonSwitcher::pollProgramInput(QString *errorDetail) {
   if (!api_ || !instance_) {
-    return;
+    return false;
   }
+  if (!verifyAddress(errorDetail)) return false;
   int64_t sourceNumber = 0;
   std::array<char, kMessageCapacity> error{};
   if (!api_->getProgramInput(instance_, &sourceNumber, error.data(),
                              static_cast<uint32_t>(error.size()))) {
-    pollTimer_.stop();
-    emit errorOccurred(messageFromBuffer(
-        error, QStringLiteral("ATEM Program input polling failed.")));
-    return;
+    const auto detail = messageFromBuffer(error, QStringLiteral("ATEM Program input polling failed."));
+    if (errorDetail) *errorDetail = detail;
+    failConnection(detail);
+    return false;
   }
   if (lastProgramInputNumber_ == sourceNumber) {
-    return;
+    return true;
   }
+  const bool initial = lastProgramInputNumber_ < 0;
+  const bool echo = requestedInput_ == sourceNumber && !requestDeadline_.hasExpired();
+  requestedInput_ = -1;
   lastProgramInputNumber_ = sourceNumber;
-  if (receiveProgramInputChanges_ && sourceNumber >= 1 &&
-      sourceNumber <= 40) {
-    emit programInputChanged(static_cast<int>(sourceNumber));
+  if (initial || echo) emit programInputBaseline(sourceNumber >= 1 && sourceNumber <= 40 ? int(sourceNumber) : 0);
+  if (receiveProgramInputChanges_ && !initial && !echo) {
+    if (sourceNumber >= 1 && sourceNumber <= 40)
+      emit programInputChanged(static_cast<int>(sourceNumber));
+    else
+      emit programInputChanged(0);
   }
+  return true;
+}
+
+void AtemAddonSwitcher::failConnection(const QString &detail) {
+  close();
+  emit connectionOpened(false, detail);
+  emit errorOccurred(detail);
 }
 
 } // namespace vtrpon

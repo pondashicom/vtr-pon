@@ -165,6 +165,37 @@ bool parseStartMode(const QString &name, PlaylistStartMode *mode) {
   return false;
 }
 
+constexpr std::array kCropKeys{"cropTopPermille", "cropBottomPermille",
+                               "cropLeftPermille", "cropRightPermille"};
+
+QString aspectModeName(VideoAspectMode mode) {
+  switch (mode) {
+  case VideoAspectMode::Fit:
+    return QStringLiteral("fit");
+  case VideoAspectMode::Stretch:
+    return QStringLiteral("stretch");
+  case VideoAspectMode::Fill:
+    return QStringLiteral("fill");
+  }
+  return QString();
+}
+
+bool parseAspectMode(const QString &name, VideoAspectMode *mode) {
+  if (name == QStringLiteral("fit")) {
+    *mode = VideoAspectMode::Fit;
+    return true;
+  }
+  if (name == QStringLiteral("stretch")) {
+    *mode = VideoAspectMode::Stretch;
+    return true;
+  }
+  if (name == QStringLiteral("fill")) {
+    *mode = VideoAspectMode::Fill;
+    return true;
+  }
+  return false;
+}
+
 QString playlistModeName(PlaylistMode mode) {
   switch (mode) {
   case PlaylistMode::Standard:
@@ -442,7 +473,8 @@ QJsonObject fadeObject(bool enabled, qint64 durationMs) {
                      {QStringLiteral("durationMs"), durationMs}};
 }
 
-QJsonObject settingsObject(const PlaylistItemSettings &settings) {
+QJsonObject settingsObject(const PlaylistItemState &item) {
+  const auto &settings = item.settings;
   QJsonObject result{
       {QStringLiteral("inPointMs"), settings.inPointMs},
       {QStringLiteral("startMode"), startModeName(settings.startMode)},
@@ -461,6 +493,22 @@ QJsonObject settingsObject(const PlaylistItemSettings &settings) {
       {QStringLiteral("nominalEqMidTenthsDb"), settings.nominalEqTenthsDb[1]},
       {QStringLiteral("nominalEqHighTenthsDb"), settings.nominalEqTenthsDb[2]},
   };
+  // Omitted for the default so documents without aspect edits stay unchanged.
+  const auto framing = effectiveVideoFraming(item);
+  if (framing.aspectMode != VideoAspectMode::Fit)
+    result.insert(QStringLiteral("aspectMode"), aspectModeName(framing.aspectMode));
+  if (framing.zoomPercent != 100)
+    result.insert(QStringLiteral("zoomPercent"), framing.zoomPercent);
+  if (framing.xBasisPoints != 0)
+    result.insert(QStringLiteral("xBasisPoints"), framing.xBasisPoints);
+  if (framing.yBasisPoints != 0)
+    result.insert(QStringLiteral("yBasisPoints"), framing.yBasisPoints);
+  if (!framing.cropEnabled)
+    result.insert(QStringLiteral("cropEnabled"), false);
+  for (size_t i = 0; i < framing.cropPermille.size(); ++i) {
+    if (framing.cropPermille[i] != 0)
+      result.insert(QString::fromLatin1(kCropKeys[i]), framing.cropPermille[i]);
+  }
   result.insert(QStringLiteral("outPointMs"),
                 settings.outPointMs
                     ? QJsonValue(*settings.outPointMs)
@@ -624,6 +672,40 @@ bool parseSettings(const QJsonValue &value, PlaylistItemSettings *settings,
   if (object.contains(QStringLiteral("nominalAudioDelayFrames")) &&
       !readInt(object, QStringLiteral("nominalAudioDelayFrames"), 0, 6,
                &settings->nominalAudioDelayFrames, errorDetail, path)) return false;
+  auto &framing = settings->framing;
+  framing = {};
+  if (object.contains(QStringLiteral("zoomPercent")) &&
+      !readInt(object, QStringLiteral("zoomPercent"), VideoFraming::minimumZoom,
+               VideoFraming::maximumZoom, &framing.zoomPercent, errorDetail, path))
+    return false;
+  if (object.contains(QStringLiteral("xBasisPoints")) &&
+      !readInt(object, QStringLiteral("xBasisPoints"), -10000, 10000,
+               &framing.xBasisPoints, errorDetail, path)) return false;
+  if (object.contains(QStringLiteral("yBasisPoints")) &&
+      !readInt(object, QStringLiteral("yBasisPoints"), -10000, 10000,
+               &framing.yBasisPoints, errorDetail, path)) return false;
+  if (object.contains(QStringLiteral("cropEnabled")) &&
+      !readBool(object, QStringLiteral("cropEnabled"), &framing.cropEnabled,
+                errorDetail, path)) return false;
+  for (size_t i = 0; i < kCropKeys.size(); ++i) {
+    const QString key = QString::fromLatin1(kCropKeys[i]);
+    if (object.contains(key) &&
+        !readInt(object, key, 0, 1000, &framing.cropPermille[i], errorDetail, path))
+      return false;
+  }
+  if (!framing.valid()) {
+    setError(errorDetail, QStringLiteral("%1 crop exceeds the picture size.").arg(path));
+    return false;
+  }
+  if (object.contains(QStringLiteral("aspectMode"))) {
+    const QJsonValue aspectMode = object.value(QStringLiteral("aspectMode"));
+    if (!aspectMode.isString() ||
+        !parseAspectMode(aspectMode.toString(), &framing.aspectMode)) {
+      setError(errorDetail,
+               QStringLiteral("%1.aspectMode is not supported.").arg(path));
+      return false;
+    }
+  }
   return readInt(object, QStringLiteral("nominalVolumeTenthsDb"),
                  (std::numeric_limits<int>::min)(),
                  (std::numeric_limits<int>::max)(),
@@ -650,7 +732,7 @@ QByteArray toJson(const PlaylistModelSnapshot &snapshot) {
           {QStringLiteral("mediaType"), mediaTypeName(item.mediaType)},
           {QStringLiteral("color"), itemColorName(item.color)},
           {QStringLiteral("separatorBelow"), item.separatorBelow},
-          {QStringLiteral("settings"), settingsObject(item.settings)},
+          {QStringLiteral("settings"), settingsObject(item)},
       };
       if (item.powerPointMode != PlaylistPowerPointMode::None) {
         itemObject.insert(QStringLiteral("powerPointMode"),
@@ -935,6 +1017,7 @@ std::optional<PlaylistModelSnapshot> fromJson(const QByteArray &json,
                          itemPath + QStringLiteral(".settings"))) {
         return std::nullopt;
       }
+      item.settings.framing = effectiveVideoFraming(item);
       snapshot.items.append(item);
     }
   }

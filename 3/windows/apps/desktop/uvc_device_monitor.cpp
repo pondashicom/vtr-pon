@@ -183,16 +183,17 @@ bool UvcDeviceMonitor::shutdownComplete() const {
 }
 void UvcDeviceMonitor::refreshDevices() {
   if (!worker_ || shutdownRequested_) return;
-  // Do not publish a disappearance while identifying our own output camera.
+  auto snapshot = worker_->snapshot();
+  // A retry can begin between devices. Filter one whole snapshot against
+  // the same registration state so it cannot look like a mass disconnect.
   {
     auto &guard = vtrpon::uvcInputGuardDetail::state();
     std::lock_guard lock(guard.mutex);
     if (guard.registering) return;
+    snapshot.devices.removeIf([&](const UvcDevice &device) {
+      return guard.ownDevicePaths.contains(device.devicePath, Qt::CaseInsensitive);
+    });
   }
-  auto snapshot = worker_->snapshot();
-  snapshot.devices.removeIf([](const UvcDevice &device) {
-    return !vtrpon::uvcInputAllowed(device.devicePath);
-  });
   if (snapshot.devices == devices_ && snapshot.available == started_ &&
       snapshot.error == errorDetail_) return;
   devices_ = std::move(snapshot.devices);

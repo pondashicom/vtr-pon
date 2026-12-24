@@ -481,6 +481,26 @@
         <source>Could not save the output resolution.</source>
         <translation>出力解像度を保存できませんでした。</translation>
     </message>
+    <message id="settings.video_output.scaling">
+        <source>Fullscreen aspect ratio</source>
+        <translation>フルスクリーンの比率</translation>
+    </message>
+    <message id="settings.video_output.scaling_stretch">
+        <source>Stretch to the display</source>
+        <translation>画面に合わせて引き伸ばす</translation>
+    </message>
+    <message id="settings.video_output.scaling_fit">
+        <source>Keep 16:9 (black bars)</source>
+        <translation>16:9を保持（黒帯を付ける）</translation>
+    </message>
+    <message id="settings.video_output.scaling_note">
+        <source>Applies immediately to the fullscreen ON AIR output when the display is not 16:9. Keep 16:9 adds black bars at the top and bottom or left and right. ON AIR monitor, virtual camera, NDI, DeckLink and return monitor outputs are not affected.</source>
+        <translation>出力先の画面が16:9でない場合のフルスクリーン表示に、すぐ反映されます。16:9を保持すると、上下または左右に黒帯が付きます。オンエアモニター・仮想カメラ・NDI・DeckLink・返しモニターの出力は変わりません。</translation>
+    </message>
+    <message id="settings.video_output.scaling_save_failed">
+        <source>Could not save the fullscreen aspect ratio.</source>
+        <translation>フルスクリーンの比率を保存できませんでした。</translation>
+    </message>
     <message id="virtual_camera.title">
         <source>Virtual Camera</source>
         <translation>仮想カメラ</translation>
@@ -493,6 +513,22 @@
     <message id="virtual_camera.save_failed">
         <source>Could not save the virtual camera setting. Check settings file write permissions.</source>
         <translation>仮想カメラの設定を保存できませんでした。設定ファイルの書き込み権限を確認してください。</translation>
+    </message>
+    <message id="virtual_camera.registered">
+        <source>Virtual camera registered with Windows. %1</source>
+        <translation>Windowsに仮想カメラを登録しました。%1</translation>
+    </message>
+    <message id="virtual_camera.retrying">
+        <source>Windows has insufficient camera resources. Retrying automatically. %1</source>
+        <translation>Windowsのカメラ用リソースが不足しています。自動で再試行します。%1</translation>
+    </message>
+    <message id="virtual_camera.waiting">
+        <source>Virtual camera output could not start because Windows has insufficient resources. After resources become available, turn output off and on to retry. %1</source>
+        <translation>Windowsのリソース不足で仮想カメラ出力を開始できませんでした。復旧後に出力をOFFにしてからONにすると再試行できます。%1</translation>
+    </message>
+    <message id="virtual_camera.retry_on_enable">
+        <source>Windows has insufficient camera resources. Turn output on to retry. %1</source>
+        <translation>Windowsのカメラ用リソースが不足しています。出力をONにすると再試行します。%1</translation>
     </message>
     <message id="audio.delay.nominal">
         <source>Nominal audio delay</source>
@@ -1988,9 +2024,23 @@
     </message>
     <message id="settings.switcher.atem.enable.description">
         <location filename="../language_text.cpp" line="406"/>
-        <source>Uses the separately installed ATEM add-on and connects to an ATEM switcher over USB.</source>
-        <translation>別途インストールされたATEMアドオンを使い、USB経由でATEMスイッチャーへ接続します。</translation>
+        <source>Connect to the ATEM over USB or by IP using the ATEM add-on.</source>
+        <translation>ATEMアドオンを使い、USBまたはIPアドレス指定でATEMに接続します。</translation>
     </message>
+    <message id="settings.switcher.atem.mode"><source>Connection method</source><translation>接続方式</translation></message>
+    <message id="settings.switcher.atem.ip"><source>ATEM IPv4 address</source><translation>ATEMのIPv4アドレス</translation></message>
+    <message id="settings.switcher.atem.enable_connect"><source>Enable and connect</source><translation>有効にして接続</translation></message>
+    <message id="settings.switcher.atem.apply"><source>Apply and connect</source><translation>適用して接続</translation></message>
+    <message id="settings.switcher.atem.reconnect"><source>Reconnect</source><translation>再接続</translation></message>
+    <message id="settings.switcher.atem.pending"><source>Connection changes have not been applied.</source><translation>接続先の変更はまだ適用されていません。</translation></message>
+    <message id="settings.switcher.atem.connecting"><source>Connecting…</source><translation>接続中…</translation></message>
+    <message id="settings.switcher.atem.target"><source>ATEM IP %1</source><translation>ATEMの指定IP　%1</translation></message>
+    <message id="settings.switcher.atem.invalid_ip"><source>Enter a valid ATEM IPv4 address.</source><translation>ATEMの正しいIPv4アドレスを入力してください。</translation></message>
+    <message id="settings.switcher.atem.update_addon"><source>Update the ATEM add-on to use IP connections. USB is still available.</source><translation>IP接続にはATEMアドオンの更新が必要です。USB接続は引き続き使えます。</translation></message>
+    <message id="settings.switcher.atem.wrong_ip"><source>The ATEM reported a different IP address (%1). Disconnected without enabling control.</source><translation>ATEMのIPアドレス（%1）が指定先と異なるため、連動を開始せず切断しました。</translation></message>
+    <message id="settings.switcher.atem.unverified_ip"><source>Could not verify the ATEM IP address. Disconnected. Check the network and ATEM Setup.</source><translation>ATEMのIPアドレスを確認できないため切断しました。ネットワークとATEM Setupの設定を確認してください。</translation></message>
+    <message id="settings.switcher.atem.ip_failed"><source>Could not connect to the specified ATEM.</source><translation>指定したATEMに接続できませんでした。</translation></message>
+    <message id="settings.switcher.atem.save_hint"><source>Connecting saves the connection method and address. Other settings are saved automatically.</source><translation>接続操作で接続方式とIPアドレスを保存します。その他の設定は自動で保存されます。</translation></message>
     <message id="settings.switcher.atem.source">
         <location filename="../language_text.cpp" line="408"/>
         <source>ATEM input number</source>
@@ -2453,6 +2503,98 @@ Double-click to reset to 0 dB</source>
         <location filename="../language_text.cpp" line="587"/>
         <source>Play from the In point when the item goes ON AIR</source>
         <translation>オンエア時にIn点から再生</translation>
+    </message>
+    <message id="edit.display.title">
+        <source>Display</source>
+        <translation>表示</translation>
+    </message>
+    <message id="edit.display.zoom">
+        <source>Zoom</source>
+        <translation>ズーム</translation>
+    </message>
+    <message id="edit.display.decrease">
+        <source>Decrease %1</source>
+        <translation>%1を下げる</translation>
+    </message>
+    <message id="edit.display.increase">
+        <source>Increase %1</source>
+        <translation>%1を上げる</translation>
+    </message>
+    <message id="edit.display.adjust">
+        <source>Position and Crop…</source>
+        <translation>位置・クロップ…</translation>
+    </message>
+    <message id="edit.display.dialog">
+        <source>Position, Size and Crop</source>
+        <translation>位置・サイズ・クロップ</translation>
+    </message>
+    <message id="edit.display.position">
+        <source>Position</source>
+        <translation>位置</translation>
+    </message>
+    <message id="edit.display.x">
+        <source>X position (% of output width, positive to the right)</source>
+        <translation>X位置（出力幅の％、右がプラス）</translation>
+    </message>
+    <message id="edit.display.y">
+        <source>Y position (% of output height, positive down)</source>
+        <translation>Y位置（出力高さの％、下がプラス）</translation>
+    </message>
+    <message id="edit.display.size">
+        <source>Size</source>
+        <translation>サイズ</translation>
+    </message>
+    <message id="edit.display.crop">
+        <source>Crop</source>
+        <translation>クロップ</translation>
+    </message>
+    <message id="edit.display.top">
+        <source>Top</source>
+        <translation>上</translation>
+    </message>
+    <message id="edit.display.bottom">
+        <source>Bottom</source>
+        <translation>下</translation>
+    </message>
+    <message id="edit.display.left">
+        <source>Left</source>
+        <translation>左</translation>
+    </message>
+    <message id="edit.display.right">
+        <source>Right</source>
+        <translation>右</translation>
+    </message>
+    <message id="edit.display.crop_hint">
+        <source>Hide %1 as a percentage of the original picture. Turn Crop off to keep the values without masking the picture.</source>
+        <translation>素材の「%1」から隠す割合です。クロップをオフにすると数値を残したまま元の映像を確認できます。</translation>
+    </message>
+    <message id="edit.display.reset">
+        <source>Reset</source>
+        <translation>リセット</translation>
+    </message>
+    <message id="edit.display.failed">
+        <source>Could not apply the display settings in EDIT.</source>
+        <translation>エディットに表示設定を反映できませんでした。</translation>
+    </message>
+    <message id="edit.aspect_mode">
+        <source>Aspect</source>
+        <translation>アスペクト</translation>
+    </message>
+    <message id="edit.aspect_mode.fit">
+        <source>Fit</source>
+        <translation>収める</translation>
+    </message>
+    <message id="edit.aspect_mode.stretch">
+        <source>Stretch</source>
+        <translation>引き伸ばす</translation>
+    </message>
+    <message id="edit.aspect_mode.fill">
+        <source>Fill</source>
+        <translation>切り抜く</translation>
+    </message>
+    <message id="edit.aspect_mode.tooltip">
+        <source>How the picture fills the 16:9 ON AIR output. Fit keeps the aspect ratio with bars, Stretch fills the output and distorts the picture, Fill keeps the aspect ratio and crops the edges. Applies to video and still image files from the next standby.</source>
+        <translation>16:9のオンエア出力への映像の合わせ方です。「収める」は比率を保ち余白を付け、「引き伸ばす」は画面いっぱいに広げ（映像はゆがみます）、「切り抜く」は比率を保ったまま、はみ出た端を切ります。動画・静止画ファイルに、次のスタンバイから反映されます。</translation>
     </message>
     <message id="edit.end_stop.tooltip">
         <location filename="../language_text.cpp" line="589"/>
@@ -5096,6 +5238,18 @@ Attach this JSON file when reporting the results to the author.</source><transla
     <message id="switcher.check.retry"><source>Reconnect</source><translation>接続をやり直す</translation></message>
     <message id="settings.category.atem"><source>ATEM Integration</source><translation>ATEM連携</translation></message>
     <message id="settings.category.roland"><source>Roland Integration</source><translation>Roland連携</translation></message>
+    <message id="settings.sync.title"><source>Input timing</source><translation>入力切り替えのタイミング</translation></message>
+    <message id="settings.sync.mode"><source>Input detection</source><translation>入力の検知方法</translation></message>
+    <message id="settings.sync.legacy"><source>Standard polling (250 ms)</source><translation>従来の定期照会（250 ms）</translation></message>
+    <message id="settings.sync.adaptive"><source>Automatic (notifications or adaptive polling)</source><translation>自動（通知・照会間隔の調整）</translation></message>
+    <message id="settings.sync.subscribe"><source>Enable automatic transmission on the switcher (LAN)</source><translation>機器側の自動送信を有効にする（LAN）</translation></message>
+    <message id="settings.sync.warning"><source>Automatic transmission changes the switcher settings. Disabling it here does not restore those settings.</source><translation>自動送信は機器側の設定を変更します。ここで解除しても機器側の設定は元に戻りません。</translation></message>
+    <message id="settings.sync.standby"><source>When leaving this input, go OFF AIR and show the next first frame silently</source><translation>別入力に移ったらオフエアにして、次の映像の先頭を無音で表示</translation></message>
+    <message id="settings.sync.wait"><source>Wait for video output before requesting an input change</source><translation>映像の出力を確認してから入力切り替えを要求</translation></message>
+    <message id="settings.sync.hint"><source>Enable the corresponding link direction on the previous screen. If display output is unconfirmed for 1.5 s, the switch request is cancelled.</source><translation>前の画面で連携する方向を有効にしてください。画面への出力を1.5秒以内に確認できない場合は切り替え要求を取り消します。</translation></message>
+    <message id="settings.sync.rate"><source>Output frame rate (fps)</source><translation>出力フレームレート（fps）</translation></message>
+    <message id="settings.sync.start"><source>Input detected → ON AIR (frames)</source><translation>入力検知 → オンエアの遅延（フレーム）</translation></message>
+    <message id="settings.sync.switch"><source>Delay before switch request (frames)</source><translation>切り替え要求の遅延（フレーム）</translation></message>
     <message id="settings.switcher.atem.description"><source>Connect VTR-PON to a Blackmagic ATEM switcher. Only one switcher integration can be enabled at a time.</source><translation>VTR-PONをBlackmagic ATEMスイッチャーへ接続します。同時に有効にできるスイッチャー連携は1台です。</translation></message>
     <message id="settings.switcher.roland.description"><source>Connect VTR-PON to a Roland switcher. Select your model and configure its connection. Only one switcher integration can be enabled at a time.</source><translation>VTR-PONをRolandスイッチャーへ接続します。機種を選んで接続を設定してください。同時に有効にできるスイッチャー連携は1台です。</translation></message>
     <message id="switcher.check.email"><source>Create report email</source><translation>報告メールを作成</translation></message>

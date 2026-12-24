@@ -32,6 +32,7 @@ RolandRemoteSwitcher::RolandRemoteSwitcher(RolandSwitcherModel model, RolandMode
 RolandRemoteSwitcher::~RolandRemoteSwitcher() { close(); }
 bool RolandRemoteSwitcher::open(QString *error) {
   close();
+  basicDisabled_ = subscriptionFailed_ = false;
   const QHostAddress host(settings_.host);
   QString reason;
   if (profile_.transport == RolandTransport::Lan &&
@@ -62,6 +63,11 @@ void RolandRemoteSwitcher::close() {
 }
 void RolandRemoteSwitcher::connectTransport() {
   if (!active_) return;
+  subscriptionSent_ = hintPending_ = false;
+  pacer_.reset();
+  lastHint_.invalidate();
+  if (receive_ && profile_.receive)
+    pollTimer_.setInterval(inputSync() ? 125 : 250);
   reconnect_.stop(); connecting_ = profile_.transport == RolandTransport::Lan; deadline_.start(4000);
   if (profile_.transport == RolandTransport::Lan) {
     socket_->connectToHost(QHostAddress(settings_.host), quint16(settings_.port)); return;
@@ -168,10 +174,74 @@ bool RolandRemoteSwitcher::setFadeToBlack(bool enabled, QString *error) {
       ? (enabled ? QByteArrayLiteral("OFD:-63;") : QByteArrayLiteral("OFD:0;"))
       : (enabled ? QByteArrayLiteral("FDE:1;") : QByteArrayLiteral("FDE:0;")), Reply::Ack}, error);
 }
+bool RolandRemoteSwitcher::supportsBasicProgram() const {
+  if (!inputSync() || !receive_ || basicDisabled_ || !rolandHasUsbMidiChoice(model_)) return false;
+  const auto version = QRegularExpression(QStringLiteral("^(\\d+)\\.(\\d{1,2})(?:\\.|$)")).match(firmwareVersion_);
+  if (!version.hasMatch()) return false;
+  const int code = version.captured(1).toInt() * 100 + version.captured(2).leftJustified(2, '0').toInt();
+  switch (model_) {
+    case RolandSwitcherModel::V160Hd: return code >= 350;
+    case RolandSwitcherModel::V80Hd: return code >= 130;
+    case RolandSwitcherModel::V1_4K: return code >= 100;
+    case RolandSwitcherModel::Vr6Hd:
+    case RolandSwitcherModel::Vr120Hd: return code >= 220;
+    default: return false;
+  }
+}
+
+int RolandRemoteSwitcher::basicInput(const QByteArray &value) const {
+  // QPGM reports a physical source, optionally followed by a logical INPUT.
+  // Never interpret the logical button number as a physical HDMI/SDI input.
+  static const QRegularExpression format(QStringLiteral(
+      "^(HDMI|SDI|STILL|V\\.PLAYER|SRT)([0-9]{0,2})(?:,INPUT([1-9][0-9]?))?$"));
+  const auto parsed = format.match(QString::fromLatin1(value));
+  if (!parsed.hasMatch()) return -2;
+  const int buttons = model_ == RolandSwitcherModel::V160Hd ? 20 :
+      model_ == RolandSwitcherModel::V80Hd ? 16 : model_ == RolandSwitcherModel::Vr6Hd ? 6 : 8;
+  if (parsed.captured(3).toInt() > buttons) return -2;
+  const auto type = parsed.captured(1);
+  const int n = parsed.captured(2).toInt();
+  if (type == "STILL") {
+    const int maxStill = model_ == RolandSwitcherModel::V80Hd ? 32 :
+                         model_ == RolandSwitcherModel::V1_4K ? 2 : 16;
+    return n > 0 && n <= maxStill ? -1 : -2;
+  }
+  if (type == "SRT" || type == "V.PLAYER")
+    return parsed.captured(2).isEmpty() && model_ != RolandSwitcherModel::V160Hd &&
+           model_ != RolandSwitcherModel::V1_4K ? -1 : -2;
+  const int hdmi = model_ == RolandSwitcherModel::V160Hd ? 8 :
+                   model_ == RolandSwitcherModel::V80Hd ? 4 :
+                   model_ == RolandSwitcherModel::V1_4K ? 5 : 6;
+  if (n < 1 || n > (type == "HDMI" ? hdmi : profile_.inputs - hdmi)) return -2;
+  return n - 1 + (type == "SDI" ? hdmi : 0);
+}
+
+void RolandRemoteSwitcher::queryProgram() {
+  if (inputSync() && receive_) pacer_.begin();
+  programQuery_.reset();
+  if (supportsBasicProgram()) enqueue({"QPGM;", Reply::BasicProgram});
+  else enqueue({statusQuery(), Reply::Program});
+}
+
+void RolandRemoteSwitcher::fallbackBasic() {
+  basicDisabled_ = true;
+  emit diagnosticEvent("SYNC", QStringLiteral("QPGM unsupported or ambiguous, using RQH"));
+  complete();
+  queryProgram();
+}
+
+void RolandRemoteSwitcher::subscribeTally() {
+  if (inputSync() != 2 || !receive_ || subscriptionFailed_ || subscriptionSent_) return;
+  const bool tested80 = model_ == RolandSwitcherModel::V80Hd && firmwareVersion_ == "1.30.207";
+  if (model_ != RolandSwitcherModel::V160Hd && model_ != RolandSwitcherModel::V1_4K && !tested80) return;
+  subscriptionSent_ = true;
+  enqueue({"DTH:0C0100,01;", Reply::Ack});
+}
+
 void RolandRemoteSwitcher::poll() {
   if (!ready_ || pending_.reply != Reply::None || !queue_.isEmpty()) return;
   if (!profile_.receive) enqueue({"VER;", Reply::Version});
-  else { programQuery_.reset(); enqueue({statusQuery(), Reply::Program}); }
+  else queryProgram();
 }
 QByteArray RolandRemoteSwitcher::statusQuery() const {
   // The hardware-backed V-80HD client found that only single-byte reads work.
@@ -184,6 +254,10 @@ QByteArray RolandRemoteSwitcher::lanLineEnding(bool password) const {
   return "\n";
 }
 void RolandRemoteSwitcher::responseTimeout() {
+  // A late ACK must never acknowledge the next command. On timeout
+  // fall back on a fresh connection, without repeating the optional write.
+  if (pending_.reply == Reply::BasicProgram) basicDisabled_ = true;
+  if (pending_.body == "DTH:0C0100,01;") subscriptionFailed_ = true;
   if (connecting_) fail(QStringLiteral("TCP connection timed out."));
   else if (authenticating_ && passwordSent_)
     fail(QStringLiteral("No authentication result after sending the password. Check the password and reconnect manually."), false);
@@ -280,6 +354,7 @@ bool RolandRemoteSwitcher::isParameterRead() const {
   return *profile_.programAddress && pending_.reply == Reply::Program;
 }
 bool RolandRemoteSwitcher::needsQueryAck() const {
+  if (pending_.reply == Reply::BasicProgram) return true;
   // These models document a received-command ACK in addition to query data.
   // The other models' query tables document data only; do not require an extra ACK.
   return (model_ == RolandSwitcherModel::V80Hd || model_ == RolandSwitcherModel::V1_4K) &&
@@ -301,7 +376,12 @@ void RolandRemoteSwitcher::acknowledge() {
   complete();
 }
 void RolandRemoteSwitcher::markReady() {
-  if (!ready_) { ready_ = true; pollTimer_.start(); emit connectionOpened(true, connectionDetail()); }
+  if (!ready_) {
+    ready_ = true;
+    pollTimer_.start();
+    emit connectionOpened(true, connectionDetail());
+    subscribeTally();
+  }
 }
 void RolandRemoteSwitcher::handleParameterValue(int value) {
   const auto result = programQuery_.accept(value);
@@ -312,6 +392,13 @@ void RolandRemoteSwitcher::handleParameterValue(int value) {
 }
 void RolandRemoteSwitcher::finishResponse() {
   if (needsQueryAck() && !pending_.ackReceived) return;
+  if (pending_.reply == Reply::BasicProgram) {
+    const int physical = basicInput(pending_.response);
+    if (physical == -2) { fallbackBasic(); return; }
+    complete();
+    observe(physical == settings_.sourceNumber - 1 ? physical : -1);
+    return;
+  }
   if (isParameterRead()) {
     bool valid = false;
     const int value = pending_.response.toInt(&valid, 16);
@@ -322,13 +409,19 @@ void RolandRemoteSwitcher::finishResponse() {
     emit diagnosticEvent(QStringLiteral("VERSION"), QString::fromLatin1(pending_.response.left(100)));
     complete();
     if (!profile_.receive) markReady();
-    else { programQuery_.reset(); enqueue({statusQuery(), Reply::Program}); }
+    else queryProgram();
   }
 }
 void RolandRemoteSwitcher::observe(int input) {
+  const int minimum = model_ == RolandSwitcherModel::V80Hd ? 100 :
+                      supportsBasicProgram() || profile_.transport == RolandTransport::Serial ? 50 : 100;
+  const auto latency = pacer_.finish(pollTimer_, minimum);
+  if (latency >= 0 && (!baselineKnown_ || lastInput_ != input))
+    emit diagnosticEvent("TIMING", QStringLiteral("Input status %1 ms, interval %2 ms")
+                            .arg(latency).arg(pollTimer_.interval()));
   if (input < -1 || input > profile_.maximumProgramValue) { fail(QStringLiteral("Invalid input response.")); return; }
   if (localTarget_ >= 0) {
-    if (input == localTarget_) localTarget_ = -1;
+    if (input == localTarget_) { localTarget_ = -1; emit programInputBaseline(input + 1); }
     else if (localTargetDeadline_.hasExpired()) {
       localTarget_ = -1;
       emit diagnosticEvent(QStringLiteral("OBSERVATION"), QStringLiteral("Requested input was not observed before another source became active."));
@@ -342,10 +435,40 @@ void RolandRemoteSwitcher::observe(int input) {
   const int previous = lastInput_; lastInput_ = input;
   if (pending_.reply == Reply::Program) complete();
   markReady();
+  if (!hadBaseline) emit programInputBaseline(input + 1);
   if (hadBaseline && receive_ && previous != input) emit programInputChanged(input + 1);
+  if (hintPending_) {
+    hintPending_ = false;
+    QTimer::singleShot(0, this, &RolandRemoteSwitcher::poll);
+  }
 }
 void RolandRemoteSwitcher::handleFrame(const QByteArray &frame) {
   if (frame == "ACK") { acknowledge(); return; }
+  if (subscriptionSent_ && frame.startsWith("DTH:0C0000,")) {
+    // Tally can include AUX, PinP and keys. Verify the PGM bus instead.
+    if (lastHint_.isValid() && lastHint_.elapsed() < 50) return;
+    lastHint_.start();
+    emit diagnosticEvent("HINT", QStringLiteral("Tally changed, checking PGM"));
+    if (pending_.reply == Reply::None && queue_.isEmpty()) poll();
+    else hintPending_ = true;
+    return;
+  }
+  if (pending_.reply == Reply::BasicProgram) {
+    if (frame.startsWith("ERR:")) { fallbackBasic(); return; }
+    if (frame.startsWith("PGM:")) {
+      pending_.response = frame.mid(4);
+      emit diagnosticEvent("RX", QString::fromLatin1(frame.left(64)));
+      finishResponse();
+    }
+    return;
+  }
+  if (frame.startsWith("ERR:") && pending_.body == "DTH:0C0100,01;") {
+    subscriptionFailed_ = true;
+    subscriptionSent_ = hintPending_ = false;
+    emit diagnosticEvent("SYNC", QStringLiteral("Tally subscription rejected, polling"));
+    complete();
+    return;
+  }
   if (frame.startsWith("ERR:")) { fail(QStringLiteral("Device rejected command: %1").arg(QString::fromLatin1(frame.left(16)))); return; }
   if (pending_.reply == Reply::Version && frame.startsWith("VER:")) {
     const QByteArray name = frame.mid(4).split(',').value(0).trimmed();

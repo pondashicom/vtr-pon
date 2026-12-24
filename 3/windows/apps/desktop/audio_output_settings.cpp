@@ -51,6 +51,26 @@ bool sameAudioOutputDevice(const QString &program, const QString &pfl, const QSt
     const auto resolvedPfl = pfl == QLatin1StringView(kSystemDefaultPflDeviceId) ? systemDefault : pfl;
     return !pfl.isEmpty() && !resolved.isEmpty() && resolved.compare(resolvedPfl, Qt::CaseInsensitive) == 0;
 }
+
+bool ProgramOutputRetry::due(const QString &availableId, bool ready, bool failed,
+                             Clock::time_point now) {
+    using namespace std::chrono_literals;
+    // A working rollback must never be interrupted by an automatic retry.
+    if (ready || availableId.isEmpty()) {
+        *this = {};
+        return false;
+    }
+    if (!failed) return false; // Pending/opening does not replenish the budget.
+    if (endpoint_.compare(availableId, Qt::CaseInsensitive) != 0) {
+        endpoint_ = availableId;
+        attempts_ = 0;
+        next_ = now + 5s;
+    }
+    if (attempts_ >= 3 || now < next_) return false;
+    ++attempts_;
+    next_ = now + 5s * (1 << attempts_);
+    return true;
+}
 }
 AudioOutputDeviceMonitor::AudioOutputDeviceMonitor(QObject *parent) : QObject(parent) {
     process_ = new QProcess(this);

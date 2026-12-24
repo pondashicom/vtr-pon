@@ -31,9 +31,10 @@ struct ProgramAudioOutput::BusCallbacks {
 };
 
 struct ProgramAudioOutput::DeviceChange {
-    std::atomic_bool done{false};
+    std::atomic_bool done = false;
     bool succeeded = false;
     bool outputReady = false;
+    bool superseded = false; // Owner thread only, never read by the worker.
     QString id;
 };
 
@@ -101,6 +102,9 @@ bool ProgramAudioOutput::initialize(GstBusSyncHandler callback, gpointer userDat
         "volume name=program-audio-volume ! "
         "level name=program-audio-level post-messages=true "
         "interval=5000000 ! "
+        // Keep the meter and external output taps at 48 kHz stereo float.
+        // Only the local endpoint negotiates its own sample format and rate.
+        "audioconvert ! audioresample ! "
         "%1 name=program-audio-output "
         "vtrponaudiosrc name=deck-a-audio-source channel=deck-a-audio "
         "buffer-time=200000000 latency-time=10000000 ! "
@@ -290,6 +294,7 @@ void ProgramAudioOutput::requestDevice(const QString &id)
     if (shutdownRequested_) {
         return;
     }
+    if (programDeviceChange_) programDeviceChange_->superseded = true;
     requestedProgramDevice_ = id;
     programDeviceFailed_ = false;
 }
@@ -298,7 +303,8 @@ void ProgramAudioOutput::reportFailure()
 {
     // The audio graph alone failed. Producers/video keep their system clock.
     programOutputReady_ = false;
-    programDeviceFailed_ = true;
+    // A previous endpoint may fail while a new selection waits for idle.
+    programDeviceFailed_ = requestedProgramDevice_ == appliedProgramDevice_;
 }
 
 QString ProgramAudioOutput::deviceStatusKey() const
@@ -309,7 +315,7 @@ QString ProgramAudioOutput::deviceStatusKey() const
     if (programDeviceFailed_) {
         return QStringLiteral("settings.output.failed");
     }
-    if (requestedProgramDevice_ != appliedProgramDevice_) {
+    if (!programOutputReady_ || requestedProgramDevice_ != appliedProgramDevice_) {
         return QStringLiteral("settings.output.pending");
     }
     return QStringLiteral("settings.output.applied");
@@ -332,17 +338,19 @@ void ProgramAudioOutput::updateDevice(bool mayChange)
         if (!programDeviceChange_->done.load(std::memory_order_acquire)) {
             return;
         }
-        // A failed open belongs to this explicit device-setting operation;
-        // do not turn its stale bus error into an ON AIR media failure.
-        drainBus();
+        // Keep errors from a running sink for the player's normal fault path.
+        if (!programDeviceChange_->outputReady) discardFailedOpenMessages(programOutput_);
         if (programDeviceChange_->succeeded) {
             appliedProgramDevice_ = programDeviceChange_->id;
-        } else {
+        } else if (!programDeviceChange_->superseded) {
             programDeviceFailed_ = true;
         }
         programOutputReady_ = programDeviceChange_->outputReady;
         programDeviceChange_.reset();
         if (latencyUpdatePending_) updateLatency();
+        // mayChange was computed before the open (or rollback) made the
+        // endpoint healthy. Recheck the player's idle policy next tick.
+        if (programOutputReady_) return;
     }
     if (shutdownRequested_ || programDeviceFailed_ || !programOutput_
         || (programOutputReady_ && requestedProgramDevice_ == appliedProgramDevice_)
@@ -390,6 +398,9 @@ void ProgramAudioOutput::updateDevice(bool mayChange)
                 if (gst_element_set_state(pipeline, GST_STATE_NULL) != GST_STATE_CHANGE_FAILURE
                     && gst_element_get_state(pipeline, &current, nullptr, 2 * GST_SECOND) != GST_STATE_CHANGE_FAILURE
                     && current == GST_STATE_NULL) {
+                    // A failed NULL -> READY transition can leave an error on
+                    // the bus even when the pipeline is already back at NULL.
+                    discardFailedOpenMessages(pipeline);
                     if (hasDeviceProperty) {
                         g_object_set(sink, "device", previous.isEmpty() ? nullptr : previous.constData(), nullptr);
                     }
@@ -502,14 +513,21 @@ void ProgramAudioOutput::applyProgramVolume()
     }
 }
 
-void ProgramAudioOutput::drainBus()
+void ProgramAudioOutput::discardFailedOpenMessages(GstElement *pipeline)
 {
-    if (!programBus_) {
-        return;
-    }
-    while (GstMessage *message = gst_bus_pop(programBus_)) {
+    GstBus *bus = gst_element_get_bus(pipeline);
+    if (!bus) return;
+    while (GstMessage *message = gst_bus_pop(bus)) {
+        if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR) {
+            GError *error = nullptr;
+            gst_message_parse_error(message, &error, nullptr);
+            qWarning().noquote() << "PROGRAM audio output open failed:"
+                                 << (error ? error->message : "unknown error");
+            g_clear_error(&error);
+        }
         gst_message_unref(message);
     }
+    gst_object_unref(bus);
 }
 
 void ProgramAudioOutput::detachCallbacks()

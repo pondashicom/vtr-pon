@@ -1,6 +1,7 @@
 #include "decklink.h"
 #include "capture_device_path.h"
 #include "edit_session_controller.h"
+#include "language_text.h"
 #include "live_audio_source.h"
 #include "wasapi_raw_audio_source.h"
 #include "media_thumbnailer.h"
@@ -165,6 +166,8 @@ public:
     }
   }
   void processBus(QString *error) {
+    // A failed live input can finish stopping after its bus has gone away.
+    std::erase_if(stops_, [](const auto &job) { return job->succeeded(); });
     if (!bus_) return;
     EditPlayer::AudioLevel inputPeak;
     EditPlayer::AudioLevel outputPeak;
@@ -218,8 +221,6 @@ public:
       output_ = {};
     }
     if (error && !error->isEmpty()) stop();
-    stops_.erase(std::remove_if(stops_.begin(), stops_.end(),
-        [](const auto &job) { return job->done() && job->succeeded(); }), stops_.end());
   }
   EditPlayer::AudioLevel inputLevel() const { return input_; }
   EditPlayer::AudioLevel outputLevel() const { return output_; }
@@ -806,7 +807,8 @@ void EditSessionController::loadItem(quint64 itemId, const QString &path) {
                       true);
     return;
   }
-  if (!player_.load(path)) {
+  const auto loadState = playlistModel_ ? playlistModel_->itemState(itemId) : std::nullopt;
+  if (!player_.load(path, loadState ? effectiveVideoFraming(*loadState) : VideoFraming{})) {
     panel_->setTransportEnabled(player_.hasMedia());
     panel_->setStatus(QStringLiteral("Failed to load the file into EDIT."), true);
     return;
@@ -899,7 +901,8 @@ void EditSessionController::updateEditorState() {
                 : std::nullopt,
       editPointsEnabled, otherSettingsEnabled,
        gotoTargets, offlineGotoTargets,
-       editState && editState->sourceType == PlaylistSourceType::Uvc);
+       editState && editState->sourceType == PlaylistSourceType::Uvc,
+       editState && supportsVideoAspect(editState->sourceType, editState->mediaType));
   if (editState && !liveDevicePath_.isEmpty())
     liveAudio_->setSettings(editState->settings);
   if (editState && player_.hasMedia() && liveDevicePath_.isEmpty()) {
@@ -908,6 +911,8 @@ void EditSessionController::updateEditorState() {
     (void)player_.setNominalDelayFrames(editState->settings.nominalAudioDelayFrames);
     const auto eq = editState->settings.nominalEqTenthsDb;
     (void)player_.setNominalEq(eq[0] / 10.0, eq[1] / 10.0, eq[2] / 10.0);
+    if (!player_.setVideoFraming(effectiveVideoFraming(*editState)))
+      panel_->setStatus(vtrpon::uiText("edit.display.failed"), true);
   }
 }
 
@@ -1203,6 +1208,28 @@ void EditSessionController::setNominalDelayFrames(int frames) {
   updateEditorState();
 }
 
+void EditSessionController::setVideoFraming(VideoFraming framing) {
+  if (!panel_ || !playlistModel_) return;
+  const auto state = playlistModel_->itemState(editItemId_);
+  if (!state || !supportsVideoAspect(state->sourceType, state->mediaType) ||
+      !framing.valid() || !player_.hasMedia() ||
+      playlistModel_->itemSettingsLocked(editItemId_)) {
+    updateEditorState();
+    return;
+  }
+  if (!player_.setVideoFraming(framing)) {
+    updateEditorState();
+    panel_->setStatus(vtrpon::uiText("edit.display.failed"), true);
+    return;
+  }
+  auto settings = state->settings;
+  settings.framing = framing;
+  if (!playlistModel_->updateItemSettings(state->id, settings)) {
+    panel_->setStatus(vtrpon::uiText("edit.display.failed"), true);
+  }
+  updateEditorState();
+}
+
 void EditSessionController::setNominalEq(int low, int mid, int high) {
   if (!panel_ || !playlistModel_) return;
   const auto state = playlistModel_->itemState(editItemId_);
@@ -1474,6 +1501,11 @@ void EditSessionController::updateUi() {
   }
   if (player_.isAvailable()) player_.processBusMessages();
   if (liveDevicePath_.isEmpty() && removalPendingId_ == 0 && player_.mediaOffline()) {
+    // The offline state persists until the next load. Drain the asynchronous
+    // stop, but never replay the failure over a later availability scan.
+    if (!player_.isBusy()) timer_.stop();
+    QString detail;
+    if (player_.takeEvent(detail) != EditPlayer::Event::MediaOffline) return;
     loadPending_ = false;
     pendingSeekMs_.reset();
     seekLockMs_.reset();

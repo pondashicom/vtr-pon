@@ -1226,6 +1226,16 @@
       }
     },
     {
+      "path": "gstreamer/lib/gstreamer-1.0/gstvideocrop.dll",
+      "sha256": "77af408fb4cafecd32cedb86568e62ace0e41426082c85b30da3e872e602fa1c",
+      "component": "gst-plugins-good",
+      "gstInspect": {
+        "source": "gst-plugins-good",
+        "version": "1.28.5",
+        "license": "LGPL"
+      }
+    },
+    {
       "path": "gstreamer/lib/gstreamer-1.0/gstvideoparsersbad.dll",
       "sha256": "ddf73e8c1788910e8ad04364859c1e42c3ec8d39c4b678839380e26f19a83fd2",
       "component": "gst-plugins-bad",

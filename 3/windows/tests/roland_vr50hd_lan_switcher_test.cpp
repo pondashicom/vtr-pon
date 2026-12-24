@@ -472,6 +472,8 @@ bool runRolandVr50HdLanRegression() {
           QTimer::singleShot(15, client, [client, rest] { client->write(rest); });
         } else if (command == "QPG;") {
           if (!ignoreStatus) client->write(frame("QPG:" + QByteArray::number(input)));
+        } else if (command == "CPG:1;") {
+          client->write(QByteArray(1, '\x06'));
         } else if (command.startsWith("PGM:")) {
           if (!holdReflection) input = command.mid(4, 1).toInt();
           if (!holdAck) client->write(QByteArray(1, '\x06'));
@@ -587,6 +589,24 @@ bool runRolandVr50HdLanRegression() {
   settle(80);
   check(sendOnlyNotifications == 0, "disabled receive mode ignores input notifications");
   sendOnly.close();
+  vtrpon::RolandVr50HdLanSwitcher subscribed("127.0.0.1", server.serverPort(), true);
+  subscribed.configureInputSync(2);
+  notifications.clear();
+  input = 0;
+  QObject::connect(&subscribed, &vtrpon::SwitcherDevice::programInputChanged, &server,
+                   [&](int source) { notifications.append(source); });
+  check(!received.contains("CPG:1;"), "no automatic transmission without explicit subscription");
+  check(subscribed.open() && waitFor([&] { return received.contains("CPG:1;"); }),
+        "automatic transmission requested after baseline");
+  if (peer) {
+    peer->write(frame("PGM:3"));
+    settle(140);
+    check(notifications.isEmpty(), "unconfirmed input hint is ignored");
+    input = 3;
+    peer->write(frame("PGM:3"));
+    check(waitFor([&] { return notifications == QList<int>{4}; }), "verified QPG takes exactly once");
+  }
+  subscribed.close();
   if (ok) std::cout << "PASS: VR-50HD MK II LAN protocol regression\n";
   return ok;
 }

@@ -15,6 +15,7 @@
 #include "atem_addon_switcher.h"
 #include <QTimer>
 #include <QFontComboBox>
+#include <QDialogButtonBox>
 #include <QFormLayout>
 #include "controller_settings_io.h"
 #include "controller_shortcut_settings.h"
@@ -737,6 +738,17 @@ ControllerSettingsDialog::ControllerSettingsDialog(
       this, &ControllerSettingsDialog::refreshAudioOutputs);
   connect(programOutputComboBox_, &QComboBox::currentIndexChanged,
       this, [this] { saveAudioOutputSelection(true); });
+  // activated also fires for a deliberate re-selection. A changed index
+  // has already been saved and marked pending by currentIndexChanged.
+  connect(programOutputComboBox_, &QComboBox::activated, this, [this](int index) {
+    if (index < 0 || index != programOutputComboBox_->currentIndex() ||
+        programOutputStatusKey_ != QStringLiteral("settings.output.failed") ||
+        programOutputComboBox_->currentData().toString() != selectedProgramOutputId_)
+      return;
+    programOutputStatusKey_ = QStringLiteral("settings.output.pending");
+    emit programOutputDeviceChanged(selectedProgramOutputId_, true);
+    updateAudioOutputWarning();
+  });
   connect(pflOutputComboBox_, &QComboBox::currentIndexChanged,
       this, [this] { saveAudioOutputSelection(false); });
 
@@ -902,6 +914,10 @@ ControllerSettingsDialog::ControllerSettingsDialog(
   rolandFtbFollowsProgramCheckBox_->setChecked(
       switcherSettings.ftbFollowsProgram);
   switcherCardLayout->addWidget(rolandFtbFollowsProgramCheckBox_);
+  rolandInputTimingButton_ = new QPushButton(switcherCard);
+  rolandInputTimingButton_->setObjectName("rolandInputTimingButton");
+  switcherCardLayout->addWidget(rolandInputTimingButton_);
+  connect(rolandInputTimingButton_, &QPushButton::clicked, this, [this] { editInputTiming(false); });
   rolandConnectionLabel_ = new QLabel(switcherCard);
   rolandConnectionLabel_->setObjectName(
       QStringLiteral("rolandConnectionLabel"));
@@ -940,6 +956,48 @@ ControllerSettingsDialog::ControllerSettingsDialog(
   atemEnabledCheckBox_->setObjectName(QStringLiteral("atemEnabledCheckBox"));
   atemEnabledCheckBox_->setChecked(switcherSettings.atemEnabled);
   atemCardLayout->addWidget(atemEnabledCheckBox_);
+  auto *atemForm = new QFormLayout;
+  atemForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+  atemForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+  atemModeLabel_ = new QLabel(atemCard);
+  atemModeCombo_ = new QComboBox(atemCard);
+  atemModeCombo_->setObjectName("atemConnectionMode");
+  atemModeCombo_->addItem("USB", "usb");
+  atemModeCombo_->addItem("LAN", "lan");
+  atemModeCombo_->setCurrentIndex(switcherSettings.atemConnection.mode == "usb" ? 0 : 1);
+  atemModeLabel_->setBuddy(atemModeCombo_);
+  atemForm->addRow(atemModeLabel_, atemModeCombo_);
+  atemIpLabel_ = new QLabel(atemCard);
+  atemIpEdit_ = new QLineEdit(switcherSettings.atemConnection.ipAddress, atemCard);
+  atemIpEdit_->setObjectName("atemIpAddress");
+  atemIpEdit_->setPlaceholderText(QStringLiteral("192.168.10.240"));
+  atemIpLabel_->setBuddy(atemIpEdit_);
+  atemForm->addRow(atemIpLabel_, atemIpEdit_);
+  for (auto *label : {atemModeLabel_, atemIpLabel_})
+    vtrpon::setSettingsRole(label, "fieldLabel");
+  atemCardLayout->addLayout(atemForm);
+  atemDraftLabel_ = new QLabel(atemCard);
+  atemDraftLabel_->setObjectName("atemConnectionDraft");
+  atemDraftLabel_->setWordWrap(true);
+  vtrpon::setSettingsRole(atemDraftLabel_, "warning");
+  atemCardLayout->addWidget(atemDraftLabel_);
+  auto *atemActions = new QHBoxLayout;
+  atemConnectButton_ = new QPushButton(atemCard);
+  atemConnectButton_->setObjectName("atemConnectButton");
+  atemConnectButton_->setAutoDefault(false);
+  atemActions->addWidget(atemConnectButton_);
+  atemConnectionLabel_ = new QLabel(atemCard);
+  atemConnectionLabel_->setObjectName("atemConnectionLabel");
+  vtrpon::setSettingsRole(atemConnectionLabel_, "connection");
+  atemActions->addWidget(atemConnectionLabel_);
+  atemActions->addStretch();
+  atemCardLayout->addLayout(atemActions);
+  atemDetailLabel_ = new QLabel(atemCard);
+  atemDetailLabel_->setObjectName("atemConnectionDetail");
+  atemDetailLabel_->setWordWrap(true);
+  atemDetailLabel_->setTextFormat(Qt::PlainText);
+  vtrpon::setSettingsRole(atemDetailLabel_, "status");
+  atemCardLayout->addWidget(atemDetailLabel_);
   auto *atemSourceLayout = new QHBoxLayout;
   atemSourceLayout->setContentsMargins(0, 0, 0, 0);
   atemSourceLayout->setSpacing(vtrpon::scalePx(10));
@@ -972,6 +1030,10 @@ ControllerSettingsDialog::ControllerSettingsDialog(
   atemFtbFollowsProgramCheckBox_->setChecked(
       switcherSettings.atemFtbFollowsProgram);
   atemCardLayout->addWidget(atemFtbFollowsProgramCheckBox_);
+  atemInputTimingButton_ = new QPushButton(atemCard);
+  atemInputTimingButton_->setObjectName("atemInputTimingButton");
+  atemCardLayout->addWidget(atemInputTimingButton_);
+  connect(atemInputTimingButton_, &QPushButton::clicked, this, [this] { editInputTiming(true); });
   atemAddonStatusLabel_ = new QLabel(atemCard);
   atemAddonStatusLabel_->setObjectName(QStringLiteral("switcherStatusLabel"));
   vtrpon::setSettingsRole(atemAddonStatusLabel_, "status");
@@ -980,11 +1042,6 @@ ControllerSettingsDialog::ControllerSettingsDialog(
   atemRuntimeStatus_ = new vtrpon::AddonRuntimeStatusWidget(vtrpon::AddonRuntimeKind::Atem,
       vtrpon::AtemAddonSwitcher::addonFilePath(), atemCard);
   atemCardLayout->addWidget(atemRuntimeStatus_);
-  atemConnectionLabel_ = new QLabel(atemCard);
-  atemConnectionLabel_->setObjectName(
-      QStringLiteral("atemConnectionLabel"));
-  vtrpon::setSettingsRole(atemConnectionLabel_, "connection");
-  atemCardLayout->addWidget(atemConnectionLabel_);
   atemPageLayout->addWidget(atemCard);
   atemStatusLabel_ = new QLabel(atemPage);
   atemStatusLabel_->setObjectName(QStringLiteral("atemSaveStatusLabel"));
@@ -1446,14 +1503,19 @@ ControllerSettingsDialog::ControllerSettingsDialog(
               rolandTakeOnAirWhenProgramSelectedCheckBox_);
   setTabOrder(rolandTakeOnAirWhenProgramSelectedCheckBox_,
               rolandFtbFollowsProgramCheckBox_);
-  setTabOrder(rolandFtbFollowsProgramCheckBox_, atemEnabledCheckBox_);
-  setTabOrder(atemEnabledCheckBox_, atemSourceSpinBox_);
+  setTabOrder(rolandFtbFollowsProgramCheckBox_, rolandInputTimingButton_);
+  setTabOrder(rolandInputTimingButton_, atemEnabledCheckBox_);
+  setTabOrder(atemEnabledCheckBox_, atemModeCombo_);
+  setTabOrder(atemModeCombo_, atemIpEdit_);
+  setTabOrder(atemIpEdit_, atemConnectButton_);
+  setTabOrder(atemConnectButton_, atemSourceSpinBox_);
   setTabOrder(atemSourceSpinBox_, atemTakeProgramWhenOnAirCheckBox_);
   setTabOrder(atemTakeProgramWhenOnAirCheckBox_,
               atemTakeOnAirWhenProgramSelectedCheckBox_);
   setTabOrder(atemTakeOnAirWhenProgramSelectedCheckBox_,
               atemFtbFollowsProgramCheckBox_);
-  setTabOrder(atemFtbFollowsProgramCheckBox_, skinComboBox_);
+  setTabOrder(atemFtbFollowsProgramCheckBox_, atemInputTimingButton_);
+  setTabOrder(atemInputTimingButton_, skinComboBox_);
   setTabOrder(skinComboBox_, applySkinButton_);
   setTabOrder(applySkinButton_, textSizeSlider_);
   setTabOrder(textSizeSlider_, timeZoneCombo_);
@@ -1551,15 +1613,16 @@ ControllerSettingsDialog::ControllerSettingsDialog(
           &ControllerSettingsDialog::saveSwitcherControlSettings);
   connect(rolandFtbFollowsProgramCheckBox_, &QCheckBox::toggled, this,
           &ControllerSettingsDialog::saveSwitcherControlSettings);
-  connect(atemEnabledCheckBox_, &QCheckBox::toggled, this,
-          [this](bool enabled) {
-            if (!vtrpon::AtemAddonSwitcher::addonInstalled()) return;
-            if (enabled && rolandV8HdEnabledCheckBox_->isChecked()) {
-              const QSignalBlocker blocker(rolandV8HdEnabledCheckBox_);
-              rolandV8HdEnabledCheckBox_->setChecked(false);
-            }
-            saveSwitcherControlSettings();
-          });
+  connect(atemModeCombo_, &QComboBox::currentIndexChanged, this,
+          &ControllerSettingsDialog::updateAtemConnectionControls);
+  connect(atemIpEdit_, &QLineEdit::textChanged, this,
+          &ControllerSettingsDialog::updateAtemConnectionControls);
+  connect(atemConnectButton_, &QPushButton::clicked, this, &ControllerSettingsDialog::connectAtem);
+  connect(atemEnabledCheckBox_, &QCheckBox::toggled, this, [this](bool enabled) {
+    if (!vtrpon::AtemAddonSwitcher::addonInstalled()) return;
+    if (enabled) connectAtem();
+    else saveSwitcherControlSettings();
+  });
   connect(atemSourceSpinBox_, qOverload<int>(&QSpinBox::valueChanged), this,
           [this] {
             atemTakeProgramWhenOnAirCheckBox_->setText(
@@ -1839,6 +1902,8 @@ void ControllerSettingsDialog::retranslateUi() {
   bgmPlayerStatusLabel_->setText(
       vtrpon::uiText("settings.bgm_player.saved_automatically"));
 
+  rolandInputTimingButton_->setText(vtrpon::uiText("settings.sync.title"));
+  atemInputTimingButton_->setText(vtrpon::uiText("settings.sync.title"));
   switcherPageTitle_->setText(
       vtrpon::uiText("settings.category.roland"));
   switcherPageDescription_->setText(
@@ -1881,6 +1946,8 @@ void ControllerSettingsDialog::retranslateUi() {
       vtrpon::uiText("settings.switcher.atem.enable.description"));
   atemEnabledCheckBox_->setToolTip(
       vtrpon::uiText("settings.switcher.exclusive"));
+  atemModeLabel_->setText(vtrpon::uiText("settings.switcher.atem.mode"));
+  atemIpLabel_->setText(vtrpon::uiText("settings.switcher.atem.ip"));
   atemSourceLabel_->setText(
       vtrpon::uiText("settings.switcher.atem.source"));
   atemSourceSpinBox_->setAccessibleName(
@@ -1913,7 +1980,7 @@ void ControllerSettingsDialog::retranslateUi() {
   atemStatusLabel_->setAccessibleName(
       vtrpon::uiText("settings.switcher.status_accessible"));
   atemStatusLabel_->setText(
-      vtrpon::uiText("settings.switcher.saved_automatically"));
+      vtrpon::uiText("settings.switcher.atem.save_hint"));
   switcherStatusLabel_->setAccessibleName(
       vtrpon::uiText("settings.switcher.status_accessible"));
   switcherStatusLabel_->setText(
@@ -2097,25 +2164,161 @@ void ControllerSettingsDialog::saveAudioSettings() {
   }
 }
 
+void ControllerSettingsDialog::editInputTiming(bool atem) {
+  using Model = vtrpon::RolandSwitcherModel;
+  const auto settings = switcherControlSettings();
+  const auto &profile = vtrpon::rolandSwitcherProfile(settings.rolandModel);
+  const auto key = atem ? QStringLiteral("atem") : QString::fromLatin1(profile.id);
+  auto timing = settings.timingProfiles.value(key);
+  const bool lan = !atem && vtrpon::rolandTransport(settings.rolandModel,
+      vtrpon::activeRolandSettings(settings)) == vtrpon::RolandTransport::Lan;
+  const bool subscription = lan && (profile.model == Model::Vr50HdMk2 ||
+      profile.model == Model::V160Hd || profile.model == Model::V80Hd ||
+      profile.model == Model::V1_4K);
+  QDialog dialog(this);
+  dialog.setObjectName("switcherTimingDialog");
+  dialog.setWindowTitle(vtrpon::uiText("settings.sync.title") + QStringLiteral(" — ") +
+                        (atem ? QStringLiteral("ATEM") : QString::fromLatin1(profile.name)));
+  auto *form = new QFormLayout(&dialog);
+  form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+  form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+  auto *mode = new QComboBox(&dialog);
+  mode->setObjectName("inputDetectionMode");
+  mode->addItem(vtrpon::uiText("settings.sync.legacy"), 0);
+  mode->addItem(vtrpon::uiText("settings.sync.adaptive"), 1);
+  if (subscription) mode->addItem(vtrpon::uiText("settings.sync.subscribe"), 2);
+  mode->setCurrentIndex(timing.mode == 2 && !subscription ? 1 : timing.mode);
+  form->addRow(vtrpon::uiText("settings.sync.mode"), mode);
+  if (subscription) {
+    auto *warning = new QLabel(vtrpon::uiText("settings.sync.warning"), &dialog);
+    warning->setWordWrap(true);
+    form->addRow(warning);
+    warning->setVisible(mode->currentData().toInt() == 2);
+    connect(mode, &QComboBox::currentIndexChanged, warning,
+            [warning](int index) { warning->setVisible(index == 2); });
+  }
+  auto *standby = new QCheckBox(vtrpon::uiText("settings.sync.standby"), &dialog);
+  standby->setObjectName("silentInputStandby");
+  standby->setChecked(timing.standby);
+  form->addRow(standby);
+  auto *wait = new QCheckBox(vtrpon::uiText("settings.sync.wait"), &dialog);
+  wait->setObjectName("waitForOutput");
+  wait->setChecked(timing.waitForFrame);
+  form->addRow(wait);
+  auto *rate = new QComboBox(&dialog);
+  rate->setObjectName("switcherFrameRate");
+  for (int fps : {23976, 24000, 25000, 29970, 30000, 50000, 59940, 60000})
+    rate->addItem(QString::number(fps / 1000.0), fps);
+  rate->setCurrentIndex(rate->findData(timing.rate));
+  form->addRow(vtrpon::uiText("settings.sync.rate"), rate);
+  auto addDelay = [&](const QString &label, const QString &name, int value) {
+    auto *spin = new QSpinBox(&dialog);
+    spin->setObjectName(name);
+    spin->setRange(0, 60);
+    spin->setValue(value);
+    form->addRow(label, spin);
+    return spin;
+  };
+  auto *start = addDelay(vtrpon::uiText("settings.sync.start"), "startDelayFrames", timing.startFrames);
+  auto *cut = addDelay(vtrpon::uiText("settings.sync.switch"), "switchDelayFrames", timing.switchFrames);
+  if (!atem && !profile.receive) {
+    mode->setEnabled(false);
+    standby->setEnabled(false);
+    start->setEnabled(false);
+  }
+  auto *hint = new QLabel(vtrpon::uiText("settings.sync.hint"), &dialog);
+  hint->setWordWrap(true);
+  form->addRow(hint);
+  auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  buttons->button(QDialogButtonBox::Ok)->setText(vtrpon::uiText("common.apply"));
+  buttons->button(QDialogButtonBox::Cancel)->setText(vtrpon::uiText("common.cancel"));
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  form->addRow(buttons);
+  if (dialog.exec() != QDialog::Accepted) return;
+  timing.mode = mode->currentData().toInt();
+  timing.standby = standby->isChecked();
+  timing.waitForFrame = wait->isChecked();
+  timing.rate = rate->currentData().toInt();
+  timing.startFrames = start->value();
+  timing.switchFrames = cut->value();
+  rolandModelSettings_.timingProfiles.insert(key, timing);
+  saveSwitcherControlSettings();
+}
+
+vtrpon::AtemConnection ControllerSettingsDialog::atemConnectionDraft() const {
+  const auto mode = atemModeCombo_->currentData().toString();
+  // A USB selection retains only the last applied LAN address.
+  const auto &applied = rolandModelSettings_.atemConnection;
+  if (mode == "lan") return {mode, atemIpEdit_->text().trimmed()};
+  return {mode, applied.valid() ? applied.ipAddress : QString{}};
+}
+
+void ControllerSettingsDialog::updateAtemConnectionControls() {
+  const auto draft = atemConnectionDraft();
+  const bool valid = draft.valid();
+  const bool pending = draft != rolandModelSettings_.atemConnection;
+  const bool enabled = atemEnabledCheckBox_->isChecked();
+  const bool busy = enabled && switcherController_ &&
+      switcherController_->switcherConnectionDetail() == QStringLiteral("Connecting");
+  atemIpLabel_->setEnabled(draft.lan());
+  atemIpEdit_->setEnabled(draft.lan());
+  atemEnabledCheckBox_->setEnabled(enabled || valid);
+  atemConnectButton_->setEnabled(valid && !busy);
+  atemConnectButton_->setText(vtrpon::uiText(!enabled ? "settings.switcher.atem.enable_connect"
+      : pending ? "settings.switcher.atem.apply" : "settings.switcher.atem.reconnect"));
+  atemDraftLabel_->setText(vtrpon::uiText(valid ? "settings.switcher.atem.pending"
+                                                : "settings.switcher.atem.invalid_ip"));
+  atemDraftLabel_->setVisible(pending || !valid);
+}
+
+void ControllerSettingsDialog::connectAtem() {
+  const auto draft = atemConnectionDraft();
+  if (!draft.valid() || !vtrpon::AtemAddonSwitcher::addonInstalled()) return;
+  const bool retry = rolandModelSettings_.atemEnabled && draft == rolandModelSettings_.atemConnection;
+  const QSignalBlocker atemBlock(atemEnabledCheckBox_);
+  const QSignalBlocker rolandBlock(rolandV8HdEnabledCheckBox_);
+  atemEnabledCheckBox_->setChecked(true);
+  rolandV8HdEnabledCheckBox_->setChecked(false);
+  auto settings = switcherControlSettings();
+  settings.atemConnection = draft;
+  if (!persistSwitcherSettings(settings)) {
+    atemEnabledCheckBox_->setChecked(rolandModelSettings_.atemEnabled);
+    rolandV8HdEnabledCheckBox_->setChecked(rolandModelSettings_.rolandV8HdEnabled);
+    updateAtemConnectionControls();
+    return;
+  }
+  atemIpEdit_->setText(draft.ipAddress);
+  if (retry && switcherController_) switcherController_->retryConnection();
+}
+
 void ControllerSettingsDialog::saveSwitcherControlSettings() {
-  const vtrpon::SwitcherControlSettings settings = switcherControlSettings();
-  rolandModelSettings_ = settings;
+  auto settings = switcherControlSettings();
+  // A damaged INI must not prevent disabling ATEM or selecting Roland.
+  if (!settings.atemEnabled && !settings.atemConnection.valid()) settings.atemConnection = {};
+  persistSwitcherSettings(settings);
+}
+
+bool ControllerSettingsDialog::persistSwitcherSettings(const vtrpon::SwitcherControlSettings &settings) {
   const bool error = !vtrpon::saveSwitcherControlSettings(settings);
   for (auto *label : {switcherStatusLabel_, atemStatusLabel_}) {
     label->setProperty("error", error);
     label->setText(vtrpon::uiText(error ? "settings.switcher.save_failed"
-                                      : "settings.switcher.saved_automatically"));
+        : label == atemStatusLabel_ ? "settings.switcher.atem.save_hint"
+                                    : "settings.switcher.saved_automatically"));
     label->style()->unpolish(label);
     label->style()->polish(label);
     label->update();
   }
   if (!error) {
+    rolandModelSettings_ = settings;
     emit switcherControlSettingsChanged(settings);
     updateSwitcherConnectionState(
         switcherController_ && switcherController_->switcherReady(),
         switcherController_ ? switcherController_->switcherConnectionDetail()
                             : QStringLiteral("Disabled"));
   }
+  return !error;
 }
 
 void ControllerSettingsDialog::updateRolandModelControls(
@@ -2234,6 +2437,19 @@ void ControllerSettingsDialog::refreshSwitcherConnectionIndicators(
   updateIndicator(rolandConnectionLabel_,
                   rolandV8HdEnabledCheckBox_->isChecked());
   updateIndicator(atemConnectionLabel_, atemEnabledCheckBox_->isChecked());
+  updateAtemConnectionControls();
+  const auto &target = rolandModelSettings_.atemConnection;
+  const bool connecting = !ready && detail == QStringLiteral("Connecting");
+  if (atemEnabledCheckBox_->isChecked() && connecting)
+    atemConnectionLabel_->setText(vtrpon::uiText("settings.switcher.atem.connecting"));
+  QStringList lines;
+  if (target.valid())
+    lines << (target.lan() ? vtrpon::uiText("settings.switcher.atem.target").arg(target.ipAddress)
+                           : QStringLiteral("USB"));
+  if (!detail.isEmpty() && !connecting && detail != QStringLiteral("Disabled"))
+    lines << detail;
+  atemDetailLabel_->setText(lines.join(ready ? QStringLiteral(" · ") : QStringLiteral("\n")));
+  atemDetailLabel_->setVisible(atemEnabledCheckBox_->isChecked());
 }
 
 void ControllerSettingsDialog::applySelectedLanguage() {
@@ -2523,7 +2739,7 @@ void ControllerSettingsDialog::saveAudioOutputSelection(bool program) {
   outputSaveStatusLabel_->clear();
   if (program) {
     programOutputStatusKey_ = QStringLiteral("settings.output.pending");
-    emit programOutputDeviceChanged(selected);
+    emit programOutputDeviceChanged(selected, false);
   } else emit editPflOutputDeviceChanged(selected);
   updateAudioOutputWarning();
 }
@@ -2677,6 +2893,8 @@ void ControllerSettingsDialog::reloadSavedSettings() {
   rolandV8HdEnabledCheckBox_->setChecked(saved.rolandV8HdEnabled);
   updateRolandModelControls(saved);
   atemEnabledCheckBox_->setChecked(saved.atemEnabled);
+  atemModeCombo_->setCurrentIndex(saved.atemConnection.mode == "usb" ? 0 : 1);
+  atemIpEdit_->setText(saved.atemConnection.ipAddress);
   atemTakeProgramWhenOnAirCheckBox_->setChecked(saved.atemTakeProgramWhenOnAir);
   atemTakeOnAirWhenProgramSelectedCheckBox_->setChecked(saved.atemTakeOnAirWhenProgramSelected);
   atemFtbFollowsProgramCheckBox_->setChecked(saved.atemFtbFollowsProgram);

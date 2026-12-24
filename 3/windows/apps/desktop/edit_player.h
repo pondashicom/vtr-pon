@@ -1,6 +1,7 @@
 #pragma once
 
 #include "video_frame_capture.h"
+#include "video_aspect_mode.h"
 
 #include <QString>
 #include <QtGlobal>
@@ -38,7 +39,7 @@ public:
     void shutdown();
     void refreshWindowHandle();
 
-    bool load(const QString &filePath);
+    bool load(const QString &filePath, VideoFraming framing = {});
     bool unload();
     bool play();
     bool pause();
@@ -55,6 +56,7 @@ public:
     bool setNominalVolume(double linearGain);
     bool setNominalDelayFrames(int frames);
     bool setNominalEq(double lowDb, double midDb, double highDb);
+    bool setVideoFraming(VideoFraming framing);
     std::shared_ptr<EditPflFeed> pflFeed() const;
     AudioLevel inputAudioLevel() const;
     AudioLevel audioLevel() const;

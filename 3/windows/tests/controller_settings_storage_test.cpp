@@ -7,6 +7,7 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <cstdio>
+#include <optional>
 
 int main(int argc, char **argv) {
   QCoreApplication app(argc, argv);
@@ -130,6 +131,29 @@ int main(int argc, char **argv) {
     verifyStartup(false, false);
     verifyStartup(true, true);
     check(!vtrpon::load4kProgramOutput(settings), "Command-line override changed the saved preference");
+  }
+  {
+    using vtrpon::ProgramFullscreenScaling;
+    auto settings = vtrpon::makeControllerSettings();
+    check(vtrpon::loadProgramFullscreenScaling(settings) == ProgramFullscreenScaling::Stretch,
+          "Fullscreen scaling must default to stretch");
+    std::optional<ProgramFullscreenScaling> notified = std::nullopt;
+    const int listener = vtrpon::addProgramFullscreenScalingListener(
+        [&](ProgramFullscreenScaling scaling) { notified = scaling; });
+    check(vtrpon::saveProgramFullscreenScaling(settings, ProgramFullscreenScaling::Fit),
+          "Fit preference save failed");
+    check(notified == ProgramFullscreenScaling::Fit, "Fit preference was not announced");
+    check(vtrpon::currentProgramFullscreenScaling() == ProgramFullscreenScaling::Fit,
+          "Saved fit preference was not read back");
+    vtrpon::removeProgramFullscreenScalingListener(listener);
+    notified.reset();
+    check(vtrpon::saveProgramFullscreenScaling(settings, ProgramFullscreenScaling::Stretch),
+          "Stretch preference save failed");
+    check(!notified, "Removed listener was still called");
+    settings.setValue("video/programFullscreenScaling", "unknown");
+    settings.sync();
+    check(vtrpon::loadProgramFullscreenScaling(settings) == ProgramFullscreenScaling::Stretch,
+          "Unknown scaling value must fall back to stretch");
   }
 #endif
   return ok ? 0 : 1;

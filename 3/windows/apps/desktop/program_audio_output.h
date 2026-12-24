@@ -61,7 +61,7 @@ private:
                                         gpointer userData);
     void updateLatency();
     void applyProgramVolume();
-    void drainBus();
+    static void discardFailedOpenMessages(GstElement *pipeline);
 
     GstElement *programOutput_ = nullptr;
     GstBus *programBus_ = nullptr;

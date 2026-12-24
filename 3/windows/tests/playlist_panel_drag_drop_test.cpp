@@ -26,6 +26,7 @@
 #include "view_menu_controller.h"
 #include <QMenuBar>
 #include "controller_settings_io.h"
+#include "program_fullscreen_layout.h"
 #include "virtual_camera/output.h"
 #include "controller_shortcut_settings.h"
 #include <QKeySequenceEdit>
@@ -2137,10 +2138,27 @@ int main(int argc, char *argv[]) {
     isolatedSettings.setValue("networkVideo/alphaEnabled", true);
     isolatedSettings.setValue("networkVideo/fillFormat", "premultiplied");
     isolatedSettings.setValue("switcher/roland/model", "vr50hd-mk2");
+    isolatedSettings.setValue("switcher/atem/connectionMode", "lan");
+    isolatedSettings.setValue("switcher/atem/ipAddress", "192.168.10.240");
     isolatedSettings.setValue("switcher/rolandVr50Hd/host", "192.168.2.1");
     isolatedSettings.setValue("switcher/rolandVr50Hd/port", 8023);
     isolatedSettings.setValue("switcher/rolandVr50Hd/sourceNumber", 4);
     isolatedSettings.setValue("switcher/rolandVr50Hd/takeProgramWhenOnAir", true);
+    using Scaling = vtrpon::ProgramFullscreenScaling;
+    using Layout = vtrpon::ProgramFullscreenLayout;
+    QWidget screen;
+    screen.resize(1920, 1200);
+    auto *background = new QWidget(&screen);
+    auto *picture = new QWidget(&screen);
+    auto *fullscreen = new Layout(&screen, QSize(1920, 1080), background, picture);
+    fullscreen->setGeometry(screen.rect());
+    CHECK(vtrpon::saveProgramFullscreenScaling(isolatedSettings, Scaling::Fit));
+    CHECK(background->geometry() == screen.rect());
+    CHECK(picture->geometry() == QRect(0, 60, 1920, 1080));
+    CHECK(Layout::contentRect(QRect(0, 0, 3440, 1440), QSize(3840, 2160), Scaling::Fit)
+          == QRect(440, 0, 2560, 1440));
+    CHECK(Layout::contentRect(QRect(10, 5, 1024, 768), QSize(1920, 1080), Scaling::Fit)
+          == QRect(10, 101, 1024, 576));
     const auto snapshot = vtrpon::controllerSettingsSnapshot(isolatedSettings);
     CHECK(!snapshot.contains("player/fadeToBackground"));
     auto legacySnapshot = snapshot;
@@ -2155,10 +2173,14 @@ int main(int argc, char *argv[]) {
     const QString exportPath = settingsDirectory.filePath(QStringLiteral("settings.json"));
     CHECK(vtrpon::exportControllerSettings(isolatedSettings, exportPath));
     CHECK(vtrpon::replaceControllerSettings(isolatedSettings, {}));
+    CHECK(picture->geometry() == screen.rect());
+    CHECK(fullscreen->scaling() == Scaling::Stretch);
     CHECK(!vtrpon::controllerSettingsSnapshot(isolatedSettings).value("video/programOutput4k").toBool());
     CHECK(!isolatedSettings.contains("virtualCamera/enabled"));
     CHECK(vtrpon::controllerSettingsSnapshot(isolatedSettings).value("switcher/roland/model").toString() == QStringLiteral("v8hd"));
     CHECK(!isolatedSettings.contains("switcher/rolandVr50Hd/host"));
+    CHECK(vtrpon::controllerSettingsSnapshot(isolatedSettings).value("switcher/atem/connectionMode") == "usb");
+    CHECK(!isolatedSettings.contains("switcher/atem/ipAddress"));
     CHECK(!isolatedSettings.contains("testPatterns/entries"));
     CHECK(vtrpon::controllerSettingsSnapshot(isolatedSettings).value("testPatterns/entries").isNull());
     CHECK(vtrpon::controllerSettingsSnapshot(isolatedSettings).value("networkVideo/compositeEnabled").toBool());
@@ -2172,6 +2194,11 @@ int main(int argc, char *argv[]) {
     CHECK(!isolatedSettings.contains(mappingKey));
     CHECK(isolatedSettings.value(QStringLiteral("fileDialog/lastMediaDirectory")).toString() == QStringLiteral("keep"));
     CHECK(vtrpon::importControllerSettings(isolatedSettings, exportPath));
+    CHECK(picture->geometry() == QRect(0, 60, 1920, 1080));
+    auto badScaling = snapshot;
+    badScaling.insert("video/programFullscreenScaling", "invalid");
+    CHECK(!vtrpon::replaceControllerSettings(isolatedSettings, badScaling));
+    CHECK(fullscreen->scaling() == Scaling::Fit);
     QSettings reopened(isolatedSettings.fileName(), QSettings::IniFormat);
     CHECK(vtrpon::controllerSettingsSnapshot(reopened) == snapshot);
     CHECK(vtrpon::loadPreferAudioAlbumArt(reopened));
@@ -2182,9 +2209,12 @@ int main(int argc, char *argv[]) {
     CHECK(isolatedSettings.contains("testPatterns/entries"));
     CHECK(vtrpon::controllerSettingsSnapshot(isolatedSettings).value("testPatterns/entries").toArray().isEmpty());
     auto olderExport = snapshot;
+    olderExport.remove("switcher/atem/connectionMode");
+    olderExport.remove("switcher/atem/ipAddress");
     olderExport.remove("testPatterns/entries");
     olderExport.remove("virtualCamera/enabled");
     CHECK(vtrpon::replaceControllerSettings(isolatedSettings, olderExport));
+    CHECK(vtrpon::controllerSettingsSnapshot(isolatedSettings).value("switcher/atem/connectionMode") == "usb");
     CHECK(!isolatedSettings.contains("testPatterns/entries"));
     CHECK(!isolatedSettings.contains("virtualCamera/enabled"));
     CHECK(vtrpon::replaceControllerSettings(isolatedSettings, snapshot));
@@ -2233,7 +2263,15 @@ int main(int argc, char *argv[]) {
     invalid = snapshot;
     invalid.insert(QStringLiteral("switcher/atem/sourceNumber"), 41);
     CHECK(!vtrpon::replaceControllerSettings(isolatedSettings, invalid));
+    invalid = snapshot;
+    invalid.remove("switcher/atem/connectionMode");
+    CHECK(!vtrpon::replaceControllerSettings(isolatedSettings, invalid));
     for (const auto &entry : QList<QPair<QString, QJsonValue>>{
+             {"switcher/atem/connectionMode", "network"},
+             {"switcher/atem/ipAddress", ""},
+             {"switcher/atem/ipAddress", "atem.local"},
+             {"switcher/atem/ipAddress", "224.0.0.1"},
+             {"switcher/atem/ipAddress", 1234},
              {"switcher/roland/model", "unknown"},
              {"switcher/rolandVr50Hd/host", "999.1.1.1"},
              {"switcher/rolandVr50Hd/port", 65536},
@@ -2461,6 +2499,25 @@ int main(int argc, char *argv[]) {
     CHECK(audioOutputCard && vstCard && useVst);
     CHECK(vstCard->isAncestorOf(useVst));
     CHECK(!audioOutputCard->isAncestorOf(useVst));
+    auto *programDeviceCombo = settingsDialog.findChild<QComboBox *>(
+        QStringLiteral("programOutputDeviceComboBox"));
+    CHECK(programDeviceCombo && programDeviceCombo->currentIndex() >= 0);
+    {
+      const auto selected = programDeviceCombo->currentData().toString();
+      QStringList requests;
+      bool retry = false;
+      QObject observer;
+      QObject::connect(&settingsDialog, &ControllerSettingsDialog::programOutputDeviceChanged,
+          &observer, [&](const QString &id, bool isRetry) { requests.append(id); retry = isRetry; });
+      settingsDialog.setProgramOutputState(selected, QStringLiteral("settings.output.applied"));
+      programDeviceCombo->activated(programDeviceCombo->currentIndex());
+      CHECK(requests.isEmpty());
+      settingsDialog.setProgramOutputState(selected, QStringLiteral("settings.output.failed"));
+      programDeviceCombo->activated(programDeviceCombo->currentIndex());
+      programDeviceCombo->activated(programDeviceCombo->currentIndex());
+      CHECK(retry && requests == QStringList{selected});
+      settingsDialog.setProgramOutputState(selected, QStringLiteral("settings.output.applied"));
+    }
     auto *pflDeviceCombo = settingsDialog.findChild<QComboBox *>(
         QStringLiteral("editPflOutputDeviceComboBox"));
     CHECK(pflDeviceCombo != nullptr);
@@ -2562,7 +2619,8 @@ int main(int argc, char *argv[]) {
     if (networkPage) {
       CHECK(settingsNavigation->item(2)->text() == QStringLiteral("Video Output"));
       CHECK(settingsNavigation->item(3)->text() == QStringLiteral("NDI"));
-      CHECK(settingsNavigation->item(4)->text() == QStringLiteral("Virtual Camera"));
+      // expectedSettingsOrder above also checks Virtual Camera when an
+      // installed DeckLink page precedes it.
       auto *output = networkPage->findChild<QCheckBox *>(QStringLiteral("networkVideoOutputEnabled"));
       auto *input = networkPage->findChild<QCheckBox *>(QStringLiteral("networkVideoInputEnabled"));
       auto *name = networkPage->findChild<QLineEdit *>(QStringLiteral("networkVideoOutputName"));
@@ -2959,18 +3017,47 @@ int main(int argc, char *argv[]) {
     auto *rolandTake = settingsDialog.findChild<QCheckBox *>(QStringLiteral("rolandTakeProgramWhenOnAirCheckBox"));
     CHECK(rolandModel && rolandLan && rolandTransport && rolandHost && rolandPort && rolandSource && rolandTake);
     CHECK(rolandModel->count() == 13 && rolandLan->isHidden());
+    auto *inputTiming = settingsDialog.findChild<QPushButton *>("rolandInputTimingButton");
+    CHECK(inputTiming && settingsDialog.findChild<QPushButton *>("atemInputTimingButton"));
+    CHECK(inputTiming->text() == QStringLiteral("Input timing"));
+    auto editTiming = [&](int choices, bool save) {
+      bool inspected = false;
+      QTimer::singleShot(0, &settingsDialog, [&] {
+        auto *dialog = settingsDialog.findChild<QDialog *>("switcherTimingDialog");
+        if (!dialog) return;
+        auto *mode = dialog->findChild<QComboBox *>("inputDetectionMode");
+        auto *standby = dialog->findChild<QCheckBox *>("silentInputStandby");
+        auto *delay = dialog->findChild<QSpinBox *>("startDelayFrames");
+        inspected = mode && standby && delay && mode->count() == choices &&
+                    mode->currentIndex() == 1 && !standby->isChecked() && !delay->value();
+        if (inspected) {
+          standby->setChecked(true);
+          delay->setValue(4);
+        }
+        if (save) dialog->accept();
+        else dialog->reject();
+      });
+      inputTiming->click();
+      return inspected;
+    };
+    CHECK(editTiming(2, false));
+    CHECK(!settingsDialog.switcherControlSettings().timing().standby);
     CHECK(rolandSource->maximum() == 8);
     rolandSource->setValue(8);
     rolandTake->setChecked(true);
     rolandModel->setCurrentIndex(1);
     CHECK(!rolandLan->isHidden() && rolandSource->maximum() == 4);
     CHECK(rolandSource->value() == 1 && !rolandTake->isChecked());
+    CHECK(editTiming(3, true));
+    CHECK(settingsDialog.switcherControlSettings().timing().standby);
+    CHECK(vtrpon::loadSwitcherControlSettings().timing().startFrames == 4);
     CHECK(rolandPort->value() == 8023);
     rolandHost->setText(QStringLiteral("127.0.0.1"));
     QMetaObject::invokeMethod(rolandHost, "editingFinished", Qt::DirectConnection);
     rolandSource->setValue(4);
     rolandModel->setCurrentIndex(0);
     CHECK(rolandLan->isHidden() && rolandSource->value() == 8 && rolandTake->isChecked());
+    CHECK(!settingsDialog.switcherControlSettings().timing().standby);
     rolandModel->setCurrentIndex(1);
     settingsDialog.reloadSavedSettings();
     CHECK(rolandModel->currentIndex() == 1 && rolandSource->value() == 4);
@@ -3045,6 +3132,51 @@ int main(int argc, char *argv[]) {
       const auto savedSwitcherSettings = vtrpon::loadSwitcherControlSettings();
       CHECK(savedSwitcherSettings.atemEnabled);
       CHECK(!savedSwitcherSettings.rolandV8HdEnabled);
+      auto *mode = settingsDialog.findChild<QComboBox *>("atemConnectionMode");
+      auto *ip = settingsDialog.findChild<QLineEdit *>("atemIpAddress");
+      auto *connectButton = settingsDialog.findChild<QPushButton *>("atemConnectButton");
+      auto *draft = settingsDialog.findChild<QLabel *>("atemConnectionDraft");
+      CHECK(mode && ip && connectButton && draft);
+      CHECK(mode->currentData() == "usb" && !ip->isEnabled());
+      mode->setCurrentIndex(mode->findData("lan"));
+      CHECK(ip->isEnabled() && !connectButton->isEnabled());
+      ip->setText("10.0.0.999");
+      CHECK(!connectButton->isEnabled() && !draft->isHidden());
+      ip->setText("192.168.10.240");
+      CHECK(connectButton->isEnabled() && !draft->isHidden());
+      atemSource->setValue(2);
+      CHECK(vtrpon::loadSwitcherControlSettings().atemConnection.mode == "usb");
+      CHECK(settingsDialog.switcherControlSettings().atemConnection.mode == "usb");
+      connectButton->click();
+      CHECK(draft->isHidden());
+      CHECK(vtrpon::loadSwitcherControlSettings().atemConnection.ipAddress == "192.168.10.240");
+      CHECK(vtrpon::loadSwitcherControlSettings().atemConnection.lan());
+      ip->setText("192.168.10.241");
+      CHECK(settingsDialog.switcherControlSettings().atemConnection.ipAddress == "192.168.10.240");
+      mode->setCurrentIndex(mode->findData("usb"));
+      connectButton->click();
+      CHECK(!ip->isEnabled() && ip->text() == "192.168.10.240");
+      atemEnabled->setChecked(false);
+      mode->setCurrentIndex(mode->findData("lan"));
+      if (const auto dir = qEnvironmentVariable("VTRPON_TEST_ATEM_CAPTURE_DIR"); !dir.isEmpty()) {
+        CHECK(QDir().mkpath(dir));
+        const auto pages = settingsNavigation->findItems("ATEM Integration", Qt::MatchExactly);
+        CHECK(pages.size() == 1);
+        settingsNavigation->setCurrentItem(pages.front());
+        settingsDialog.show();
+        application.processEvents();
+        CHECK(settingsDialog.grab().save(QDir(dir).filePath("atem-en.png")));
+        QTranslator ja;
+        CHECK(ja.load(application.applicationDirPath() + "/vtrpon_ja.qm"));
+        CHECK(application.installTranslator(&ja));
+        application.processEvents();
+        CHECK(settingsDialog.grab().save(QDir(dir).filePath("atem-ja.png")));
+        application.removeTranslator(&ja);
+        application.processEvents();
+        settingsDialog.hide();
+      }
+      connectButton->click();
+      CHECK(atemEnabled->isChecked() && vtrpon::loadSwitcherControlSettings().atemConnection.lan());
     } else {
       CHECK(!atemEnabled->isEnabled() && switcherExclusive->isHidden());
     }

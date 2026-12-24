@@ -68,6 +68,47 @@ function Remove-CameraDll([string]$Path) {
     return $true
 }
 
+function Move-CameraDll([string]$Source, [string]$Destination) {
+    if (-not [VtrPonCameraFileOperations]::MoveFileEx($Source, $Destination, 0)) {
+        $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        throw [ComponentModel.Win32Exception]::new($code, "Could not move camera DLL: $Source -> $Destination")
+    }
+}
+
+function Install-CameraDll([string]$Source, [string]$Destination) {
+    if ((Test-Path -LiteralPath $Destination) -and
+        (Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash -eq
+        (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash) {
+        return $false
+    }
+    Initialize-CameraFileOperations
+    $suffix = [Guid]::NewGuid().ToString('N')
+    $stagedPath = $Destination + '.install-' + $suffix
+    $previousPath = $Destination + '.previous-' + $suffix
+    $previousMoved = $false
+    $replacementInstalled = $false
+    try {
+        # Finish copying before touching the installed DLL. Windows can retain
+        # its image after camera clients close; rename it instead of overwriting.
+        Copy-Item -LiteralPath $Source -Destination $stagedPath
+        if (Test-Path -LiteralPath $Destination) {
+            Move-CameraDll $Destination $previousPath
+            $previousMoved = $true
+        }
+        Move-CameraDll $stagedPath $Destination
+        $replacementInstalled = $true
+        # Delayed deletion targets a unique retired name, never the replacement.
+        return (Remove-CameraDll $previousPath)
+    } catch {
+        $failure = $_
+        if ($replacementInstalled) { Move-CameraDll $Destination $stagedPath }
+        if ($previousMoved) { Move-CameraDll $previousPath $Destination }
+        throw $failure
+    } finally {
+        if (Test-Path -LiteralPath $stagedPath) { Remove-Item -LiteralPath $stagedPath }
+    }
+}
+
 function Wait-CameraFilesIdle([string[]]$Paths, [int]$Attempts = 30) {
     foreach ($path in $Paths) {
         if (-not (Test-Path -LiteralPath $path)) { continue }
@@ -119,15 +160,11 @@ $legacyDataFile = Join-Path $dataDirectory 'frames.bin'
 if (Get-Process vtr-pon -ErrorAction SilentlyContinue) {
     throw 'Close VTR-PON before changing the virtual camera.'
 }
-$dllNeedsCopy = $false
 if ($Action -eq 'Install') {
     if (-not $SourceDll) {
         $SourceDll = Join-Path ([IO.Path]::GetFullPath($BuildDirectory)) 'vtr-pon-virtual-camera.dll'
     }
     if (-not (Test-Path -LiteralPath $SourceDll -PathType Leaf)) { throw "Camera DLL is missing: $SourceDll" }
-    $dllNeedsCopy = -not (Test-Path -LiteralPath $installedDll) -or
-        (Get-FileHash -LiteralPath $SourceDll -Algorithm SHA256).Hash -ne
-        (Get-FileHash -LiteralPath $installedDll -Algorithm SHA256).Hash
 }
 # Check ownership before changing any files, including retiring a mapped DLL.
 if (Test-Path -LiteralPath $registry) {
@@ -136,13 +173,9 @@ if (Test-Path -LiteralPath $registry) {
         throw "Virtual camera registration belongs to another DLL: $registeredDll"
     }
 }
-# Keep the active frame-data guard. Only DLL-only retention during removal can
-# use delayed cleanup; replacing a different DLL still requires exclusive access.
-$pathsToCheck = @($dataFile, $legacyDataFile)
-if ($Action -eq 'Install' -and $dllNeedsCopy) {
-    $pathsToCheck = @($installedDll) + $pathsToCheck
-}
-Wait-CameraFilesIdle $pathsToCheck
+# Active frame-data users must still close before installation or removal.
+# A retained DLL image alone can be retired without overwriting mapped code.
+Wait-CameraFilesIdle @($dataFile, $legacyDataFile)
 # Literal allowlist only; never recursively remove a computed directory.
 if ($Action -eq 'Uninstall') {
     $needsRestart = Remove-CameraDll $installedDll
@@ -173,9 +206,7 @@ Set-Acl -LiteralPath $binaryDirectory -AclObject $binaryAcl
 $dataAcl = [Security.AccessControl.DirectorySecurity]::new()
 $dataAcl.SetSecurityDescriptorSddlForm("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;LS)(A;OICI;0x1301bf;;;$UserSid)")
 Set-Acl -LiteralPath $dataDirectory -AclObject $dataAcl
-if ($dllNeedsCopy) {
-    Copy-Item -LiteralPath $SourceDll -Destination $installedDll -Force
-}
+$needsRestart = Install-CameraDll $SourceDll $installedDll
 # sizeof(Shared): 64-byte header + 3 x (24 metadata + NV12 + alignment).
 # Keep in sync with protocol.h static_assert; refuse to truncate an in-use file.
 if (-not (Test-Path -LiteralPath $dataFile)) {
@@ -188,3 +219,7 @@ New-ItemProperty -LiteralPath "$registry\InprocServer32" -Name ThreadingModel -V
 Write-Output "Installed camera DLL: $installedDll"
 Write-Output "Frame mapping: $dataFile (user $UserSid + Local Service)"
 Write-Output 'Start VTR-PON normally. The camera is session-scoped and disappears when VTR-PON exits.'
+if ($needsRestart) {
+    Write-Output 'Virtual camera registration updated. Restart Windows to release the previous camera DLL.'
+    exit 3010
+}

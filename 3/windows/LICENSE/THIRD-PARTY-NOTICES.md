@@ -1,6 +1,6 @@
 # Windows 版の第三者通知
 
-対象は VTR-PON 3.0.0-beta.1 の Windows x64 配布構成です。2026-09-26 に照合した第三者バイナリ 113 ファイル（GStreamer プラグイン 38 個を含む）のパス・SHA-256・ライセンス・原文への対応は [third-party-components.json](third-party-components.json) に記録しています。版やファイルが変わる場合には通知も更新します。
+対象は VTR-PON 3.0.0-beta.3 の Windows x64 配布構成です。第三者バイナリ 114 ファイル（GStreamer プラグイン 39 個を含む）のパス・SHA-256・ライセンス・原文への対応は [third-party-components.json](third-party-components.json) に記録しています。版やファイルが変わる場合には通知も更新します。
 
 自作部分の MPL-2.0 / MIT / CC0-1.0 は [README.md](README.md) の範囲に適用します。以下のコードには各権利者の条件を適用します。著作権表示・免責・許諾文の原文は `third-party/` に収録し、出典とハッシュは [notice-provenance.json](third-party/notice-provenance.json) に記録しています。
 
@@ -17,7 +17,9 @@ FreeType は FTL を選択します。Parts of this software are copyright © Th
 
 ## GStreamer 1.28.5 とコーデック等
 
-GStreamer Core、Base、Good、Bad、libav のうち、ファイル一覧に記録した共有ライブラリ・プラグイン・scanner を使用します。GStreamer の [LGPL 原文](third-party/gstreamer/COPYING)、各モジュールの著作権表示、依存ライブラリの原文を収録しています。プラグインの区分名だけでは条件を決めず、対象ファイルの表示と依存関係を照合しています。
+GStreamer Core、Base、Good、Bad、libav のうち、ファイル一覧に記録した共有ライブラリ・プラグイン・scanner を使用します。映像の切り抜きに使う `gstvideocrop.dll` は gst-plugins-good 1.28.5 に含まれます。[著作権表示](third-party/gst-plugins-good/COPYRIGHT-NOTICES.txt)と[ライセンス本文](third-party/gst-plugins-good/COPYING)を収録しています。
+
+GStreamer の [LGPL 原文](third-party/gstreamer/COPYING)、各モジュールの著作権表示、依存ライブラリの原文を収録しています。プラグインの区分名だけでは条件を決めず、対象ファイルの表示と依存関係を照合しています。
 
 このソフトウェアは FFmpeg プロジェクトのライブラリを LGPL version 2.1 or later の下で使用します。`gstlibav.dll` を通じた再生依存で、対象は `avcodec-61.dll`、`avfilter-10.dll`、`avformat-61.dll`、`avutil-59.dll`、`swresample-5.dll`、`swscale-8.dll` です。6 DLL の実行時ライセンス表示とビルド設定をファイル一覧へ記録しました。[FFmpeg の許諾条件](third-party/ffmpeg/LICENSE.md)、[LGPL 2.1 原文](third-party/ffmpeg/COPYING.LGPLv2.1)、[対応ソースと Cerbero の修正](THIRD-PARTY-SOURCES.md)を参照してください。FFmpeg は Fabrice Bellard の商標です。
 
@@ -41,4 +43,4 @@ Microsoft の SDK・開発ツール向け原文は、再頒布の根拠を示す
 
 [ブラウザー用一覧](README.html)から、各コンポーネントの原文を直接開けます。共有ライブラリの交換方法は [README.md](README.md)、対応ソースは [THIRD-PARTY-SOURCES.md](THIRD-PARTY-SOURCES.md)を参照してください。
 
-初回ベータの本体配布物に ATEM / NDI / VST3 / DeckLink アドオン、これらの SDK / ベンダー Runtime、利用者のプラグインは含みません。本体 **3.0.0-beta.1** と同時に別配布する4件のアドオン **0.3.0** には、それぞれの配布版固有の利用条件・通知・ソース案内を添付します。[VTR-PON3公式アドオン案内](https://pondashi.com/vtr-pon/addon/)で対応版を確認し、本体の「設定 → アドオン」から導入してください。DeckLink の利用には Blackmagic Desktop Video Windows x64 版を利用者が別途導入します。SDK・ドライバーはこの本体配布物に含まれず、本体の MPL やアドオンの自作部分の MIT で再許諾されません。[別配布アドオンの条件・ソース案内](README.md#別配布アドオン)を参照してください。
+本体配布物に ATEM / NDI / VST3 / DeckLink アドオン、これらの SDK / ベンダー Runtime、利用者のプラグインは含みません。別配布アドオンには、それぞれの配布版固有の利用条件・通知・ソース案内を添付します。[VTR-PON3公式アドオン案内](https://pondashi.com/vtr-pon/addon/)で対応版を確認し、本体の「設定 → アドオン」から導入してください。DeckLink の利用には Blackmagic Desktop Video Windows x64 版を利用者が別途導入します。SDK・ドライバーはこの本体配布物に含まれず、本体の MPL やアドオンの自作部分の MIT で再許諾されません。[別配布アドオンの条件・ソース案内](README.md#別配布アドオン)を参照してください。

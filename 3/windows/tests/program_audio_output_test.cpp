@@ -1,4 +1,5 @@
 #include "program_audio_output.h"
+#include "program_audio_bridge.h"
 #include "audio_equalizer_pcm_checks.h"
 #include "audio_delay_pcm_checks.h"
 
@@ -6,6 +7,10 @@
 #include <QElapsedTimer>
 #include <QThread>
 #include <gst/gst.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -84,7 +89,10 @@ private:
         GstCaps *caps = gst_pad_get_current_caps(pad);
         const GstStructure *structure = caps ? gst_caps_get_structure(caps, 0) : nullptr;
         const char *format = structure ? gst_structure_get_string(structure, "format") : nullptr;
-        const bool supported = format && std::strcmp(format, "F32LE") == 0;
+        int rate = 0, channels = 0;
+        const bool supported = format && std::strcmp(format, "F32LE") == 0
+            && gst_structure_get_int(structure, "rate", &rate) && rate == 48000
+            && gst_structure_get_int(structure, "channels", &channels) && channels == 2;
         if (caps) gst_caps_unref(caps);
         if (!supported) {
             std::lock_guard lock(self->mutex_);
@@ -126,7 +134,7 @@ public:
         pipeline_ = gst_parse_launch(
             "audiotestsrc name=eq-test-tone is-live=true wave=sine freq=400 volume=0.2 samplesperbuffer=480 ! "
             "audio/x-raw,format=F32LE,rate=48000,channels=2,layout=interleaved ! "
-            "vtrponaudiosink channel=deck-a-audio sync=true async=false "
+            "vtrponaudiosink name=test-sender channel=deck-a-audio sync=true async=false "
             "audiotestsrc is-live=true wave=sine freq=800 volume=0.4 samplesperbuffer=480 ! "
             "audio/x-raw,format=F32LE,rate=48000,channels=2,layout=interleaved ! "
             "vtrponaudiosink channel=deck-b-audio sync=true async=false "
@@ -138,9 +146,47 @@ public:
             g_error_free(error);
             return false;
         }
+#ifdef _WIN32
+        if (!pipeline_) return false;
+        GstElement *sender = gst_bin_get_by_name(GST_BIN(pipeline_), "test-sender");
+        if (!sender) return false;
+        GstPad *pad = gst_element_get_static_pad(sender, "sink");
+        gst_object_unref(sender);
+        if (!pad) return false;
+        // Capture the streaming task before the first GstBaseSink::prepare.
+        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER,
+            [](GstPad *, GstPadProbeInfo *, gpointer data) {
+                auto *self = static_cast<ToneInputs *>(data);
+                self->originalPriority_ = GetThreadPriority(GetCurrentThread());
+                self->senderThread_.store(GetCurrentThreadId());
+                return GST_PAD_PROBE_REMOVE;
+            }, this, nullptr);
+        gst_object_unref(pad);
+#endif
         return pipeline_ && gst_element_set_state(pipeline_, GST_STATE_PLAYING)
             != GST_STATE_CHANGE_FAILURE;
     }
+#ifdef _WIN32
+    bool checkDisconnectPriority()
+    {
+        const auto id = senderThread_.load();
+        if (!require(id && id != GetCurrentThreadId(), "sender has a streaming thread")) return false;
+        HANDLE thread = OpenThread(THREAD_QUERY_INFORMATION, FALSE, id);
+        if (!require(thread != nullptr, "sender thread remains available")) return false;
+        const int owner = GetThreadPriority(GetCurrentThread());
+        const int active = GetThreadPriority(thread);
+        GstElement *sender = gst_bin_get_by_name(GST_BIN(pipeline_), "test-sender");
+        vtrpon::disconnectProgramAudioProducer(sender);
+        if (sender) gst_object_unref(sender);
+        const int restored = GetThreadPriority(thread);
+        CloseHandle(thread);
+        std::cout << "Audio sender thread priority: " << originalPriority_
+                  << " -> " << active << " -> " << restored << '\n';
+        return require(active == THREAD_PRIORITY_HIGHEST && restored == originalPriority_
+                           && GetThreadPriority(GetCurrentThread()) == owner,
+                       "disconnect restores the sender priority without changing the owner");
+    }
+#endif
     void setDeckAFrequency(double frequency)
     {
         GstElement *tone = gst_bin_get_by_name(GST_BIN(pipeline_), "eq-test-tone");
@@ -158,6 +204,10 @@ public:
 
 private:
     GstElement *pipeline_ = nullptr;
+#ifdef _WIN32
+    std::atomic<DWORD> senderThread_{0};
+    int originalPriority_ = THREAD_PRIORITY_ERROR_RETURN;
+#endif
 };
 
 bool awaitDevice(ProgramAudioOutput &output)
@@ -171,12 +221,158 @@ bool awaitDevice(ProgramAudioOutput &output)
     return require(!output.deviceChanging() && output.ready(),
                    "asynchronous output open reaches ready");
 }
+
+// Exercise the actual worker and state transitions without touching WASAPI.
+// The "bad" endpoint rejects opening. Other device IDs use a normal fakesink.
+bool registerDeviceSink()
+{
+    auto *fake = gst_element_factory_make("fakesink", nullptr);
+    if (!fake) return false;
+    const GType base = G_OBJECT_TYPE(fake);
+    gst_object_unref(fake);
+    GTypeQuery query{};
+    g_type_query(base, &query);
+    GTypeInfo info{};
+    info.class_size = static_cast<guint16>(query.class_size);
+    info.instance_size = static_cast<guint16>(query.instance_size);
+    info.class_init = [](gpointer klass, gpointer) {
+        auto *object = G_OBJECT_CLASS(klass);
+        object->set_property = [](GObject *sink, guint, const GValue *value, GParamSpec *) {
+            const bool fail = g_strcmp0(g_value_get_string(value), "bad") == 0;
+            gst_util_set_object_arg(sink, "state-error", fail ? "null-to-ready" : "none");
+        };
+        g_object_class_install_property(object, 1,
+            g_param_spec_string("device", "Device", "Test endpoint", nullptr, G_PARAM_WRITABLE));
+    };
+    const GType type = g_type_register_static(base, "ProgramDeviceTestSink", &info, GTypeFlags(0));
+    return gst_element_register(nullptr, "programdevicetestsink", GST_RANK_NONE, type);
+}
+
+bool checkDeviceChanges()
+{
+    if (!require(registerDeviceSink(), "register simulated output devices")) return false;
+    const auto bad = QStringLiteral("bad");
+    const auto first = QStringLiteral("first");
+    const auto second = QStringLiteral("second");
+    const auto applied = QStringLiteral("settings.output.applied");
+    const auto failed = QStringLiteral("settings.output.failed");
+    const auto pending = QStringLiteral("settings.output.pending");
+    bool ok = true;
+    {
+        ProgramAudioOutput output;
+        if (!output.initialize(nullptr, nullptr, bad, "programdevicetestsink")) return false;
+        output.updateDevice(true);
+        // Always supersede before polling, even if the worker has already finished.
+        output.requestDevice(second);
+        for (int i = 0; i < 500 && !output.ready(); ++i) {
+            pump(5);
+            output.updateDevice(true);
+            if (output.deviceStatusKey() == failed) break;
+        }
+        ok &= require(output.ready() && output.appliedDevice() == second
+                      && output.deviceStatusKey() == applied,
+                      "failure of an earlier open cannot cancel the latest selection");
+    }
+    {
+        ProgramAudioOutput output;
+        if (!output.initialize(nullptr, nullptr, first, "programdevicetestsink")) return false;
+        output.updateDevice(true);
+        output.requestDevice(second);
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (output.deviceOperationPending() && elapsed.elapsed() < 5000) pump(5);
+        if (!require(!output.deviceOperationPending(), "initial open worker completes")) return false;
+        // The sink may start and then fail before the owner polls the result.
+        gst_element_message_full(output.pipeline(), GST_MESSAGE_ERROR, GST_RESOURCE_ERROR,
+            GST_RESOURCE_ERROR_WRITE, g_strdup("late output failure"),
+            nullptr, __FILE__, G_STRFUNC, __LINE__);
+        output.updateDevice(true); // previous idle decision was based on !ready()
+        output.updateDevice(false);
+        ok &= require(output.ready() && output.appliedDevice() == first
+                      && output.deviceStatusKey() == pending,
+                      "healthy output is not changed using a stale idle decision");
+        auto *fault = gst_bus_pop_filtered(output.bus(), GST_MESSAGE_ERROR);
+        ok &= require(fault != nullptr, "post-start failure survives until player bus polling");
+        if (fault) gst_message_unref(fault);
+        output.reportFailure();
+        output.updateDevice(true);
+        ok &= require(awaitDevice(output) && output.appliedDevice() == second,
+                      "old output failure does not block a deferred selection");
+        output.requestDevice(bad);
+        output.updateDevice(true);
+        ok &= require(awaitDevice(output) && output.appliedDevice() == second
+                      && output.deviceStatusKey() == failed,
+                      "current request failure restores the working previous output");
+        fault = gst_bus_pop_filtered(output.bus(), GST_MESSAGE_ERROR);
+        ok &= require(fault == nullptr, "failed open does not contaminate a restored device");
+        if (fault) gst_message_unref(fault);
+        output.requestDevice(second);
+        output.reportFailure();
+        output.updateDevice(true);
+        ok &= require(!output.ready() && output.deviceStatusKey() == failed,
+                      "a failed current endpoint does not spin on every player tick");
+        output.requestDevice(second);
+        output.updateDevice(true);
+        ok &= require(awaitDevice(output) && output.deviceStatusKey() == applied,
+                      "retry of the same endpoint restores audio");
+    }
+    return ok;
+}
+
+bool checkRestrictedOutput()
+{
+    ProgramAudioOutput output;
+    if (!require(output.initialize(nullptr, nullptr, {},
+            "capsfilter caps=\"audio/x-raw,format=S16LE,rate=44100,channels=1,layout=interleaved\" ! fakesink sync=true"),
+            "restricted endpoint can link to the master")) return false;
+    output.setBgmTransportGain(0.0);
+    output.updateDevice(true);
+    if (!awaitDevice(output)) return false;
+    ToneInputs tones;
+    if (!tones.start()) return false;
+    output.setDeckAudible(0, true);
+    PcmMeasurement master(output.masterLevel());
+    auto *sink = gst_bin_get_by_name(GST_BIN(output.pipeline()), "program-audio-output");
+    if (!sink) return false;
+    bool audible = false;
+    for (int i = 0; i < 100 && !audible; ++i) {
+        pump(10);
+        GstSample *sample = nullptr;
+        g_object_get(sink, "last-sample", &sample, nullptr);
+        if (!sample) continue;
+        auto *caps = gst_sample_get_caps(sample);
+        auto *s = caps ? gst_caps_get_structure(caps, 0) : nullptr;
+        int rate = 0, channels = 0;
+        auto *buffer = gst_sample_get_buffer(sample);
+        GstMapInfo map{};
+        if (s && g_strcmp0(gst_structure_get_string(s, "format"), "S16LE") == 0
+            && gst_structure_get_int(s, "rate", &rate) && rate == 44100
+            && gst_structure_get_int(s, "channels", &channels) && channels == 1
+            && buffer && gst_buffer_map(buffer, &map, GST_MAP_READ)) {
+            for (gsize offset = 0; offset + sizeof(qint16) <= map.size; offset += sizeof(qint16)) {
+                qint16 value;
+                std::memcpy(&value, map.data + offset, sizeof(value));
+                if (std::abs(value) > 1000) { audible = true; break; }
+            }
+            gst_buffer_unmap(buffer, &map);
+        }
+        gst_sample_unref(sample);
+    }
+    gst_object_unref(sink);
+    bool ok = require(audible, "real non-silent 16-bit 44.1 kHz mono output reaches the endpoint");
+    ok &= master.expectRms(0.2 / std::sqrt(2.0), "master retains floating-point PCM before conversion");
+    ok &= require(output.stop(), "restricted output shuts down");
+    return ok;
+}
 }
 
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     gst_init(nullptr, nullptr);
+    bool devicesOk = checkDeviceChanges();
+    devicesOk &= checkRestrictedOutput();
+    if (!devicesOk) return 1;
     if (!checkAudioDelayPcm() || !checkAudioEqualizerPcm()) return 1;
     ProgramAudioOutput output;
     if (!require(output.initialize(nullptr, nullptr, {}, "fakesink"),
@@ -296,6 +492,9 @@ int main(int argc, char **argv)
                           && output.deviceStatusKey() == QStringLiteral("settings.output.applied"),
                       "requesting the applied device clears a previous failure");
 
+#ifdef _WIN32
+        ok &= tones.checkDisconnectPriority();
+#endif
         // Keep the probe's callback context alive until streaming has stopped;
         // removing the probe alone is not our shutdown confirmation boundary.
         output.detachCallbacks();

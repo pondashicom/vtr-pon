@@ -24,9 +24,18 @@ def child(root: Path, name: str) -> Path:
     return path
 
 
+def verify_notice_version(licenses: Path, version: str) -> None:
+    notices = (licenses / "THIRD-PARTY-NOTICES.md").read_text(encoding="utf-8")
+    target = f"対象は VTR-PON {version} の Windows x64 配布構成です。"
+    paragraphs = notices.split("\n\n", 2)
+    if len(paragraphs) < 2 or not paragraphs[1].startswith(target):
+        raise RuntimeError("Third-party notice version differs from the license inventory")
+
+
 def verify(stage: Path, *, require_source_record: bool = False) -> tuple[int, int]:
     licenses = stage / "LICENSE"
     inventory = read_json(licenses / "third-party-components.json")
+    verify_notice_version(licenses, inventory["payloadVersion"])
     source_entries = read_json(licenses / "third-party-sources.json")["sources"]
     sources = {entry["component"]: entry for entry in source_entries}
     if len(sources) != len(source_entries):

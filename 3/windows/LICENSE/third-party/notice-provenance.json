@@ -103,7 +103,7 @@
     },
     {
       "path": "third-party/gst-plugins-good/COPYRIGHT-NOTICES.txt",
-      "sha256": "05f308407440b7560d58fb5b3c9d1b53c2922ece5631af7981b55cddad3b98ac",
+      "sha256": "fbaa548075e0c083670e5aa4e705de6cf888afe7c3f2ce48e6075a97b473f2ef",
       "origin": "gst-plugins-good-1.28.5.tar.xz"
     },
     {

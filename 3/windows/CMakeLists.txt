@@ -229,6 +229,10 @@ qt_add_executable(vtr-pon WIN32
   apps/desktop/document_video_encoder.h
   apps/desktop/dual_deck_player.cpp
   apps/desktop/dual_deck_player.h
+  apps/desktop/program_fullscreen_layout.h
+  apps/desktop/video_aspect_mode.h
+  apps/desktop/gst_video_aspect.h
+  apps/desktop/gst_video_aspect.cpp
   apps/desktop/deck_source_session.cpp
   apps/desktop/deck_source_session.h
   apps/desktop/bgm_playback.cpp
@@ -747,6 +751,11 @@ if(BUILD_TESTING)
   if(WIN32)
     qt_add_executable(program-playout-transition-test
       tests/controller_shortcuts_test.cpp
+      tests/edit_selection_test.cpp
+      apps/desktop/edit_panel.cpp
+      apps/desktop/edit_pfl_output.cpp
+      apps/desktop/edit_player.cpp
+      apps/desktop/edit_session_controller.cpp
       apps/desktop/controller_shortcuts.cpp
       apps/desktop/controller_shortcuts.h
       tests/document_import_queue_test.cpp
@@ -803,6 +812,7 @@ if(BUILD_TESTING)
       apps/desktop/timed_still_playout_clock.cpp
       apps/desktop/dual_deck_player.cpp
       apps/desktop/deck_source_session.cpp
+      apps/desktop/gst_video_aspect.cpp
       apps/desktop/bgm_playback.cpp
       apps/desktop/dsk_playback.cpp
       apps/desktop/program_audio_output.cpp
@@ -850,11 +860,41 @@ if(BUILD_TESTING)
       PkgConfig::GSTREAMER PkgConfig::GSTREAMER_APP PkgConfig::GSTREAMER_D3D11
       d3d11 d3dcompiler dwmapi dxgi gdi32 ole32 oleaut32 user32 winmm pdh psapi)
     add_test(NAME program-playout-transition COMMAND program-playout-transition-test)
+    add_dependencies(program-playout-transition-test release_translations)
+    add_test(NAME edit-selection COMMAND program-playout-transition-test --edit-selection-only)
+    set_tests_properties(edit-selection PROPERTIES TIMEOUT 60)
+    add_test(NAME program-video-aspect COMMAND program-playout-transition-test --video-aspect-only)
+    set_tests_properties(program-video-aspect PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=windows")
     add_test(NAME uvc-device-discovery
       COMMAND program-playout-transition-test --uvc-device-discovery-only)
     set_tests_properties(uvc-device-discovery PROPERTIES TIMEOUT 15)
     add_test(NAME document-import-queue
       COMMAND program-playout-transition-test --document-import-queue-only)
+    foreach(variant IN ITEMS event legacy)
+      add_library(atem-input-${variant}-fixture SHARED tests/atem_input_fixture.cpp)
+      target_include_directories(atem-input-${variant}-fixture PRIVATE apps/desktop)
+      target_compile_definitions(atem-input-${variant}-fixture PRIVATE VTRPON_SWITCHER_ADDON_BUILD=1)
+      add_dependencies(program-playout-transition-test atem-input-${variant}-fixture)
+      add_test(NAME atem-input-${variant}
+        COMMAND program-playout-transition-test --atem-input
+          "$<TARGET_FILE:atem-input-${variant}-fixture>" ${variant})
+    endforeach()
+    target_compile_definitions(atem-input-legacy-fixture PRIVATE LEGACY_ATEM_FIXTURE=1)
+    foreach(variant IN ITEMS event legacy lan)
+      set(fixture_variant event)
+      if(variant STREQUAL "legacy")
+        set(fixture_variant legacy)
+      endif()
+      add_test(NAME atem-playout-${variant}
+        COMMAND program-playout-transition-test --atem-timing
+          "$<TARGET_FILE:atem-input-${fixture_variant}-fixture>" ${variant})
+      set_tests_properties(atem-playout-${variant} PROPERTIES TIMEOUT 60
+        ENVIRONMENT "QT_QPA_PLATFORM=windows")
+    endforeach()
+    add_test(NAME switcher-input-timing
+      COMMAND program-playout-transition-test --switcher-timing-only)
+    set_tests_properties(switcher-input-timing PROPERTIES TIMEOUT 150
+      ENVIRONMENT "QT_QPA_PLATFORM=windows")
     add_test(NAME switcher-control
       COMMAND program-playout-transition-test --switcher-only)
     set_tests_properties(switcher-control PROPERTIES TIMEOUT 90
@@ -870,6 +910,7 @@ if(BUILD_TESTING)
       apps/desktop/audio_delay.cpp
       apps/desktop/program_audio_bridge.cpp
       apps/desktop/deck_source_session.cpp
+      apps/desktop/gst_video_aspect.cpp
       apps/desktop/deck_source_session.h
       apps/desktop/uvc_source_session_manager.cpp
       apps/desktop/uvc_source_session_manager.h
@@ -899,6 +940,7 @@ if(BUILD_TESTING)
       apps/desktop/program_audio_bridge.cpp
       apps/desktop/dual_deck_player.cpp
       apps/desktop/deck_source_session.cpp
+      apps/desktop/gst_video_aspect.cpp
       apps/desktop/bgm_playback.cpp
       apps/desktop/dsk_playback.cpp
       apps/desktop/program_audio_output.cpp
@@ -952,6 +994,7 @@ if(BUILD_TESTING)
       apps/desktop/audio_effects.cpp
       apps/desktop/audio_equalizer.cpp
       apps/desktop/edit_player.cpp
+      apps/desktop/gst_video_aspect.cpp
       apps/desktop/edit_player.h
       apps/desktop/edit_pfl_output.cpp
       apps/desktop/edit_pfl_output.h
@@ -960,7 +1003,11 @@ if(BUILD_TESTING)
       apps/desktop/language_text.cpp)
     target_include_directories(edit-pfl-audio-test PRIVATE apps/desktop)
     target_compile_definitions(edit-pfl-audio-test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-    target_link_libraries(edit-pfl-audio-test PRIVATE Qt6::Widgets PkgConfig::GSTREAMER vtrpon-vst-bridge)
+    target_link_libraries(edit-pfl-audio-test PRIVATE
+      Qt6::Widgets
+      PkgConfig::GSTREAMER
+      PkgConfig::GSTREAMER_D3D11
+      vtrpon-vst-bridge)
     add_dependencies(edit-pfl-audio-test vtr-pon-pfl-output)
     add_test(NAME edit-pfl-audio COMMAND edit-pfl-audio-test)
     set_tests_properties(edit-pfl-audio PROPERTIES TIMEOUT 30)
@@ -1235,6 +1282,8 @@ if(BUILD_TESTING)
     apps/desktop/controller_window_scaling.h
     apps/desktop/controller_operations.h
     tests/edit_panel_duration_control_test.cpp
+    apps/desktop/input_control_panel.cpp
+    apps/desktop/input_control_panel.h
     apps/desktop/audio_fader_widget.cpp
     apps/desktop/audio_fader_widget.h
     apps/desktop/audio_meter_widget.cpp
@@ -1265,6 +1314,9 @@ if(BUILD_TESTING)
   add_test(NAME midi-master-control COMMAND edit-panel-duration-control-test --midi-master-only)
   set_tests_properties(midi-master-control PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
   add_dependencies(edit-panel-duration-control-test release_translations)
+  qt_add_resources(edit-panel-duration-control-test "edit_test_styles"
+    PREFIX "/vtrpon"
+    FILES ${VTRPON_STYLE_RESOURCES})
 
   if(CMAKE_CONFIGURATION_TYPES)
     # Widget tests load QM files beside the executable. Multi-config builds
@@ -1784,6 +1836,23 @@ endif()
 if(WIN32)
   add_subdirectory(third-party/winks)
   if(BUILD_TESTING)
+    qt_add_executable(uvc-recovery-test
+      tests/uvc_recovery_test.cpp
+      apps/desktop/uvc_source_session_manager.cpp
+      apps/desktop/uvc_source_session_manager.h)
+    target_link_libraries(uvc-recovery-test PRIVATE
+      vtrpon-decklink vtrpon-network-video Qt6::Core Qt6::Gui
+      PkgConfig::GSTREAMER PkgConfig::GSTREAMER_APP cfgmgr32 d3d11)
+    target_compile_definitions(uvc-recovery-test PRIVATE
+      NOMINMAX WIN32_LEAN_AND_MEAN VTRPON_UVC_TEST_KS)
+    if(MSVC)
+      target_compile_options(uvc-recovery-test PRIVATE /utf-8)
+    endif()
+    foreach(scenario IN ITEMS edit-retry ks-recovery hidden-reopen)
+      add_test(NAME uvc-${scenario} COMMAND uvc-recovery-test ${scenario})
+      set_tests_properties(uvc-${scenario} PROPERTIES TIMEOUT 45)
+    endforeach()
+
     add_library(uvc-first-read-test-plugin MODULE EXCLUDE_FROM_ALL tests/uvc_read_error_plugin.c)
     target_link_libraries(uvc-first-read-test-plugin PRIVATE PkgConfig::GSTREAMER)
     set_target_properties(uvc-first-read-test-plugin PROPERTIES

@@ -1,5 +1,6 @@
 QWidget#controllerWindow,
 QDialog#operatorTimerSettingsDialog,
+QDialog#editDisplayDialog,
 QDialog#programMasterEqWindow,
 QDialog[itemEqWindow="true"] {
     background-color: #3d4143;
@@ -75,6 +76,7 @@ QPushButton[aboutLink="true"]:focus {
     border: 2px solid #90caf9;
 }
 
+QDialog#editDisplayDialog QLabel,
 QDialog#operatorTimerSettingsDialog QLabel,
 QDialog#programMasterEqWindow QLabel,
 QDialog[itemEqWindow="true"] QLabel {
@@ -364,6 +366,32 @@ QPushButton[bgmTransportButton="true"] {
     font-size: 9px;
 }
 
+QFrame#editDisplayDivider {
+    background: #111719;
+    border: none;
+}
+
+QCheckBox#editCropEnabled {
+    color: #E3E2E8;
+    spacing: 8px;
+}
+
+QCheckBox#editCropEnabled::indicator {
+    width: 10px;
+    height: 10px;
+    border-radius: 6px;
+    border: 1px solid #111719;
+    background: #202528;
+}
+
+QCheckBox#editCropEnabled::indicator:checked {
+    background: #ef862f;
+}
+
+QCheckBox#editCropEnabled::indicator:focus {
+    border-color: #90caf9;
+}
+
 QCheckBox#editFadeInCheckBox,
 QCheckBox#editFadeOutCheckBox,
 QCheckBox#editEndCrossfadeCheckBox,
@@ -412,6 +440,7 @@ QCheckBox#editEndCrossfadeCheckBox::indicator:checked {
 
 QDoubleSpinBox[fadeDurationSpinBox="true"],
 QSpinBox[audioDelayControl="true"],
+QDoubleSpinBox[displayValue="true"],
 QDoubleSpinBox#editFadeInDurationSpinBox,
 QDoubleSpinBox#editFadeOutDurationSpinBox,
 QDoubleSpinBox#editEndCrossfadeDurationSpinBox,
@@ -420,6 +449,7 @@ QDialog#operatorTimerSettingsDialog QSpinBox,
 QLineEdit#operatorMonitorCueInput,
 QSpinBox#editRepeatCountSpinBox,
 QComboBox#editGotoTargetComboBox,
+QComboBox#editAspectModeComboBox,
 QComboBox#editRepeatEndModeComboBox,
 QComboBox#inputUvcDeviceComboBox,
 QComboBox#playlistBulkOperationComboBox {
@@ -436,6 +466,7 @@ QComboBox#playlistBulkOperationComboBox {
 
 QDoubleSpinBox[fadeDurationSpinBox="true"],
 QSpinBox[audioDelayControl="true"],
+QDoubleSpinBox[displayValue="true"],
 QDoubleSpinBox#editFadeInDurationSpinBox,
 QDoubleSpinBox#editFadeOutDurationSpinBox,
 QDoubleSpinBox#editEndCrossfadeDurationSpinBox,
@@ -449,6 +480,7 @@ QSpinBox#editRepeatCountSpinBox {
 
 QDoubleSpinBox[fadeDurationSpinBox="true"],
 QSpinBox[audioDelayControl="true"],
+QDoubleSpinBox[displayValue="true"],
 QDoubleSpinBox#editFadeInDurationSpinBox,
 QDoubleSpinBox#editFadeOutDurationSpinBox,
 QDoubleSpinBox#editEndCrossfadeDurationSpinBox,
@@ -458,6 +490,7 @@ QLineEdit#operatorMonitorCueInput,
 QSpinBox#editRepeatCountSpinBox,
 QDoubleSpinBox[fadeDurationSpinBox="true"] QLineEdit,
 QSpinBox[audioDelayControl="true"] QLineEdit,
+QDoubleSpinBox[displayValue="true"] QLineEdit,
 QDoubleSpinBox#editFadeInDurationSpinBox QLineEdit,
 QDoubleSpinBox#editFadeOutDurationSpinBox QLineEdit,
 QDoubleSpinBox#editEndCrossfadeDurationSpinBox QLineEdit,
@@ -470,6 +503,7 @@ QSpinBox#editRepeatCountSpinBox QLineEdit {
 
 QDoubleSpinBox[fadeDurationSpinBox="true"]:focus,
 QSpinBox[audioDelayControl="true"]:focus,
+QDoubleSpinBox[displayValue="true"]:focus,
 QDoubleSpinBox#editFadeInDurationSpinBox:focus,
 QDoubleSpinBox#editFadeOutDurationSpinBox:focus,
 QDoubleSpinBox#editEndCrossfadeDurationSpinBox:focus,
@@ -478,6 +512,7 @@ QDialog#operatorTimerSettingsDialog QSpinBox:focus,
 QLineEdit#operatorMonitorCueInput:focus,
 QSpinBox#editRepeatCountSpinBox:focus,
 QComboBox#editGotoTargetComboBox:focus,
+QComboBox#editAspectModeComboBox:focus,
 QComboBox#editRepeatEndModeComboBox:focus,
 QComboBox#inputUvcDeviceComboBox:focus,
 QComboBox#playlistBulkOperationComboBox:focus {
@@ -487,6 +522,7 @@ QComboBox#playlistBulkOperationComboBox:focus {
 
 QDoubleSpinBox[fadeDurationSpinBox="true"]:disabled,
 QSpinBox[audioDelayControl="true"]:disabled,
+QDoubleSpinBox[displayValue="true"]:disabled,
 QDoubleSpinBox#editFadeInDurationSpinBox:disabled,
 QDoubleSpinBox#editFadeOutDurationSpinBox:disabled,
 QDoubleSpinBox#editEndCrossfadeDurationSpinBox:disabled,
@@ -495,6 +531,7 @@ QDialog#operatorTimerSettingsDialog QSpinBox:disabled,
 QLineEdit#operatorMonitorCueInput:disabled,
 QSpinBox#editRepeatCountSpinBox:disabled,
 QComboBox#editGotoTargetComboBox:disabled,
+QComboBox#editAspectModeComboBox:disabled,
 QComboBox#editRepeatEndModeComboBox:disabled,
 QComboBox#inputUvcDeviceComboBox:disabled,
 QComboBox#playlistBulkOperationComboBox:disabled {
@@ -810,6 +847,7 @@ QPushButton[playbackRateButton="true"],
 QPushButton[bgmTransportButton="true"],
 QPushButton[operatorTimerButton="true"],
 QPushButton[programFadeButton="true"],
+QPushButton[displayButton="true"],
 QPushButton#programMasterEqResetButton,
 QPushButton#editPflButton {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
@@ -847,6 +885,7 @@ QPushButton[playbackRateButton="true"]:hover,
 QPushButton[bgmTransportButton="true"]:hover,
 QPushButton[operatorTimerButton="true"]:hover,
 QPushButton[programFadeButton="true"]:hover,
+QPushButton[displayButton="true"]:hover,
 QPushButton#programMasterEqResetButton:hover,
 QPushButton#editPflButton:hover {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
@@ -867,6 +906,7 @@ QPushButton[playbackRateButton="true"]:pressed,
 QPushButton[bgmTransportButton="true"]:pressed,
 QPushButton[operatorTimerButton="true"]:pressed,
 QPushButton[programFadeButton="true"]:pressed,
+QPushButton[displayButton="true"]:pressed,
 QPushButton#programMasterEqResetButton:pressed,
 QPushButton#editPflButton:pressed {
     background: #1a2023;
@@ -917,6 +957,7 @@ QPushButton[playbackRateButton="true"]:disabled,
 QPushButton[bgmTransportButton="true"]:disabled,
 QPushButton[operatorTimerButton="true"]:disabled,
 QPushButton[programFadeButton="true"]:disabled,
+QPushButton[displayButton="true"]:disabled,
 QPushButton#programMasterEqResetButton:disabled,
 QPushButton#editPflButton:disabled {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
@@ -942,6 +983,7 @@ QPushButton[playbackRateButton="true"]:focus,
 QPushButton[bgmTransportButton="true"]:focus,
 QPushButton[operatorTimerButton="true"]:focus,
 QPushButton[programFadeButton="true"]:focus,
+QPushButton[displayButton="true"]:focus,
 QPushButton#programMasterEqResetButton:focus,
 QPushButton#editPflButton:focus {
     border: 2px solid #90caf9;

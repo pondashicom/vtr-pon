@@ -25,6 +25,7 @@ class QPushButton;
 class QToolButton;
 class RangeMarkerSlider;
 class EditLivePreviewWidget;
+class EditDisplayDialog;
 class UserInfoCenter;
 class QEvent;
 
@@ -50,7 +51,7 @@ public:
                       bool editPointsEnabled, bool otherSettingsEnabled,
                       const QList<PlaylistItemState> &gotoTargets = {},
                       const QSet<quint64> &offlineGotoTargets = {},
-                      bool liveSource = false);
+                      bool liveSource = false, bool aspectSupported = false);
   void setGotoTargetOffline(quint64 itemId, bool offline);
   void resetForLoadedMedia();
   void setTimelineDuration(qint64 durationMs);
@@ -87,6 +88,7 @@ signals:
   void endCrossfadeRequested(bool enabled, qint64 durationMs);
   void nominalVolumeRequested(int volumeTenthsDb);
   void nominalDelayRequested(int frames);
+  void videoFramingRequested(VideoFraming framing);
   void nominalEqRequested(int lowTenthsDb, int midTenthsDb, int highTenthsDb);
   void seekRequested(qint64 positionMs);
   void frameStepRequested(int frameCount);
@@ -172,6 +174,15 @@ private:
   QToolButton *repeatCountDecreaseButton_ = nullptr;
   QLabel *repeatEndModeLabel_ = nullptr;
   QComboBox *repeatEndModeComboBox_ = nullptr;
+  QWidget *displayPanel_ = nullptr;
+  QLabel *zoomLabel_ = nullptr;
+  QToolButton *zoomDown_ = nullptr;
+  QToolButton *zoomUp_ = nullptr;
+  QDoubleSpinBox *zoom_ = nullptr;
+  QPushButton *displayAdjust_ = nullptr;
+  EditDisplayDialog *displayDialog_ = nullptr;
+  QLabel *aspectModeLabel_ = nullptr;
+  QComboBox *aspectModeComboBox_ = nullptr;
   QList<PlaylistItemState> gotoTargets_;
   QSet<quint64> offlineGotoTargets_;
   std::optional<PlaylistItemSettings> displayedSettings_ = std::nullopt;
